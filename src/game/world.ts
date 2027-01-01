@@ -12,7 +12,7 @@ export type Collider = { bvh: MeshBVH; box: THREE.Box3; tag?: string }
 /** `mejorado`: calles, plaza y edificios remodelados. `escaneo`: la fotogrametría original, tal cual. */
 export type Version = 'mejorado' | 'escaneo'
 type Layer = { group: THREE.Group; bounds: THREE.Box3; colliders: Collider[]; detail?: CityDetail }
-const FILES: Record<Version, string> = { mejorado: 'popayan.glb?v=43', escaneo: 'escaneo.glb' }, WEIGHT: Record<Version, number> = { mejorado: 45066880, escaneo: 3_703_464 }
+const FILES: Record<Version, string> = { mejorado: 'popayan.glb?v=44', escaneo: 'escaneo.glb' }, WEIGHT: Record<Version, number> = { mejorado: 52210960, escaneo: 3_703_464 }
 
 const _box = new THREE.Box3(), _p = new THREE.Vector3(), _d = new THREE.Vector3(), _ray = new THREE.Ray(), _v = new THREE.Vector3()
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0))
@@ -94,8 +94,8 @@ export class World {
           mat.emissive.setRGB(0.95, 0.88, 0.68)
           mat.emissiveIntensity = 0.32
         }
-        if (/Sillar|Ladrillo (puente|claro)/.test(name)) masonry(mat)
-        else if (/Cal|Ladrillo|Laja|Gris|Teja|Terracota|Rojo|Granito|Hormigon|Piedra clara/.test(name)) weather(mat)
+        if (/Sillar|Ladrillo (puente|claro)|Piedra (cuneta|sardinel)|_Laja/.test(name)) masonry(mat)
+        else if (/Cal|Ladrillo|Laja|Gris|Teja|Terracota|Rojo|Granito|Hormigon|Piedra (clara|tallada)/.test(name)) weather(mat)
         if (/Anden|Arena/.test(name)) paving(mat)
         if (name.startsWith('w_Escalinata')) weather(mat)
         if (name.startsWith('w_Paso peatonal')) m.visible = false
@@ -104,11 +104,13 @@ export class World {
           m.castShadow = false
           roadPaint(mat)
         }
-        if (name.includes('Empedrado')) riverStones(mat)
+        if (name.includes('Empedrado') || name.includes('Guijarro')) riverStones(mat)
         if (name.includes('Losa grande')) bigSlabs(mat)
+        if (name.includes('Piso banco')) marble(mat)
         if (name.includes('Muro piedra')) rubble(mat)
-        if (name.startsWith('w_Escalinata Empedrado') || name.startsWith('w_Escalinata Muro piedra') || name.startsWith('w_Muro piedra oscuro')) hillStone(mat)
-        if (name.startsWith('w_Recebo')) gravel(mat)
+        if (name.startsWith('w_Escalinata Empedrado') || name.startsWith('w_Escalinata Muro piedra') || name.startsWith('w_Muro piedra oscuro') || name.startsWith('w_Canto rodado')) hillStone(mat)
+        if (name.startsWith('w_Losa monte')) flagstones(mat)
+        if (name.startsWith('w_Recebo') || name.startsWith('w_Tierra roja')) gravel(mat)
         if (name === 'w_Adoquin') cobbles(mat)
         if (name.startsWith('w_Prado')) lawn(mat)
         if (name.startsWith('w_Parque deportivo')) sportsSurface(mat)
@@ -210,7 +212,16 @@ export class World {
 function weather(mat: THREE.MeshStandardMaterial) {
   // La mugre del zócalo se mide desde la plaza; los sitios de más lejos están a otra altura.
   const foot = /crema|blanca|ocre|naranja|Terracota|Rojo|Granito/.test(mat.name) ? '0.' : 'smoothstep(2.1,.2,vW.y+n3(vW*1.6)*1.6)'
-  mat.customProgramCacheKey = () => 'cal' + foot
+  // Solo la cal pintada se descascara. Nada de letras ni rayones: manchas, parches, grietas y el filo del aguacero.
+  const plaster = /Cal/.test(mat.name) ? `
+      { float fw=length(fwidth(vW)), cerca=1.-smoothstep(.012,.11,fw), media=1.-smoothstep(.06,.5,fw);
+        vec3 nw=normalize(cross(dFdx(vW),dFdy(vW))); float pared=1.-smoothstep(.25,.5,abs(nw.y));
+        float mapa=n3(vW*.9+31.)*.55+n3(vW*3.3)*.30+n3(vW*11.)*.15+foot*.05, piel=smoothstep(.735,.748,mapa)*pared, orilla=smoothstep(.712,.735,mapa)*pared-piel;
+        vec3 pa=diffuseColor.rgb*mix(vec3(.90,.86,.78),vec3(.80,.72,.60),smoothstep(.76,.84,mapa))*(.92+.16*n3(vW*26.));
+        diffuseColor.rgb=mix(diffuseColor.rgb,pa,piel*media*.85); diffuseColor.rgb*=1.-.08*orilla*media;
+        float llana=n3(vW*vec3(5.,3.2,5.)), o=n3(vW*vec3(5.,3.2,5.)+vec3(0.,.22,0.)); diffuseColor.rgb*=1.+clamp((llana-o)*.30,-.07,.07)*cerca*pared;
+        diffuseColor.rgb*=1.-.10*(n3(vW*47.)-.35)*cerca*pared; }` : ''
+  mat.customProgramCacheKey = () => 'cal' + foot + !!plaster
   mat.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;')
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
@@ -221,40 +232,45 @@ function weather(mat: THREE.MeshStandardMaterial) {
       .replace('#include <color_fragment>', `#include <color_fragment>
       float big=n3(vW*.55)*.6+n3(vW*2.1)*.4, run=n3(vec3(vW.x*4.,vW.y*.3,vW.z*4.)), fine=n3(vW*14.);
       float foot=${foot};
-      diffuseColor.rgb*=mix(1.,.86,smoothstep(.35,.8,big))*mix(1.,.87,smoothstep(.55,.9,run))*(.96+.07*fine);
-      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.72,.65,.56),foot*.7);`)
+      diffuseColor.rgb*=mix(1.,${/Cal/.test(mat.name) ? '.95' : '.86'},smoothstep(.35,.8,big))*mix(1.,${/Cal/.test(mat.name) ? '.95' : '.87'},smoothstep(.55,.9,run))*(.96+.07*fine);
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.72,.65,.56),foot*${/Cal/.test(mat.name) ? '.34' : '.7'});${plaster}`)
+    // La cal blanca a la sombra sigue viéndose blanca: devuelve la luz de la calle y del cielo.
+    if (/Cal blanca|Cal$/.test(mat.name)) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n      totalEmissiveRadiance+=diffuseColor.rgb*vec3(.20,.195,.185)*smoothstep(.25,.6,diffuseColor.g);')
   }
 }
 
 const NOISE = `
       varying vec3 vW;
-      float h2(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+      float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
       float n2(vec2 x){vec2 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1)),f.x),f.y);}`
 /** Calzada peatonal del Parque Caldas: adoquín gris de fachada a fachada, trabado, con su canal de desagüe. Deja en `slab` el color y cuánto cubre. */
 const SLABS = (cover: string) => `
         vec2 pq=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z), pc=abs(pq-vec2(43.8,60.8)); float pz=(${cover})*step(pc.x,57.)*step(pc.y,58.5);
         if(pz>0.){
-          vec2 sz=vec2(.60,.30), s=pq/sz; s.x+=.5*mod(floor(s.y),2.); vec2 e=min(fract(s),1.-fract(s))*sz; float fw=max(fwidth(pq.x),fwidth(pq.y)), lejos=smoothstep(.05,.22,fw);
-          float junta=mix(1.-smoothstep(.004+fw*.3,.013+fw,min(e.x,e.y)),.10,lejos), tono=mix(.86+.24*h2(floor(s)),.98,lejos)*(.86+.2*n2(pq*.22)+.08*n2(pq*1.3))*(.95+.09*n2(pq*31.)*(1.-lejos));
+          vec2 sz=vec2(.50,.20), s=pq/sz; s.x+=.5*mod(floor(s.y),2.); vec2 e=min(fract(s),1.-fract(s))*sz; float fw=max(fwidth(pq.x),fwidth(pq.y)), lejos=smoothstep(.05,.22,fw);
+          float junta=mix(1.-smoothstep((.002+fw*.3),.007+fw,min(e.x,e.y)),.10,lejos), tono=mix(.86+.24*h2(floor(s)),.98,lejos)*(.86+.2*n2(pq*.22)+.08*n2(pq*1.3))*(.95+.09*n2(pq*31.)*(1.-lejos));
           vec2 ln=min(abs(pq-vec2(-5.6,11.)),abs(pq-vec2(91.6,109.6))); float canal=(1.-smoothstep(.05,.05+fw,min(ln.x,ln.y)))*step(-5.7,pq.x)*step(pq.x,91.7)*step(10.9,pq.y)*step(pq.y,109.7);
-          slab=vec4(vec3(.300,.298,.288)*tono*(1.-.42*junta)*(1.-.45*canal),pz*.96); diffuseColor.rgb=mix(diffuseColor.rgb,slab.rgb,slab.a);
+          slab=vec4(vec3(.222,.224,.224)*tono*(1.-.40*junta)*(1.-.45*canal),pz*.96); diffuseColor.rgb=mix(diffuseColor.rgb,slab.rgb,slab.a);
         }`
 const vertexWorld = (v: string) => v.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;')
 
 /** Sillares de cantera o hiladas de ladrillo, según el material, siguiendo la cara del muro. */
 function masonry(mat: THREE.MeshStandardMaterial) {
-  const brick = mat.name.includes('Ladrillo'), size = brick ? 'vec2(.38,.115)' : 'vec2(.78,.4)'
-  mat.customProgramCacheKey = () => 'muro' + size
+  const brick = mat.name.includes('Ladrillo'), cordon = /cuneta|sardinel/.test(mat.name), piso = cordon || mat.name.includes('_Laja'), size = brick ? 'vec2(.38,.115)' : cordon ? 'vec2(.74,9.)' : piso ? 'vec2(.66,.46)' : 'vec2(.78,.4)'
+  mat.customProgramCacheKey = () => 'muro' + size + piso + /cuneta/.test(mat.name)
   mat.onBeforeCompile = (s) => {
     s.vertexShader = vertexWorld(s.vertexShader)
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       vec3 nw=normalize(cross(dFdx(vW),dFdy(vW))); vec2 t2=normalize(vec2(-nw.z,nw.x)+1e-5);
       // El muro gira por tramos rectos: con el ángulo redondeado a 1/8 de vuelta la junta no tiembla.
-      float an=floor(atan(t2.y,t2.x)*8./3.14159+.5)*3.14159/8.; vec2 q=vec2(dot(vW.xz,vec2(cos(an),sin(an))),vW.y), sz=${size}, c=q/sz; c.x+=.5*mod(floor(c.y),2.);
+      float an=floor(atan(t2.y,t2.x)*8./3.14159+.5)*3.14159/8.; vec2 q=vec2(dot(vW.xz,vec2(cos(an),sin(an))),vW.y), sz=${size}, c=q/sz; ${/cuneta/.test(mat.name) ? 'c.x+=h2(vec2(floor(vW.y*6.3),3.));' : 'c.x+=.5*mod(floor(c.y),2.);'}
       vec2 e=min(fract(c),1.-fract(c))*sz; float far=clamp(max(fwidth(q.x),fwidth(q.y))/sz.y*2.2,0.,1.), wall=smoothstep(.75,.5,abs(nw.y));
       float joint=mix(1.-smoothstep(.003,${brick ? '.012' : '.018'},min(e.x,e.y)),.06,far)*wall;
-      diffuseColor.rgb*=mix(.74+.5*h2(floor(c)),1.,max(far*.75,1.-wall))*(.82+.34*n2(q*1.3))*(.9+.18*n2(q*11.)); diffuseColor.rgb*=1.-.42*joint;`)
+      diffuseColor.rgb*=mix(.74+.5*h2(floor(c)),1.,max(far*.75,1.-wall))*(.82+.34*n2(q*1.3))*(.9+.18*n2(q*11.)); diffuseColor.rgb*=1.-.42*joint;${piso ? `
+      // La misma piedra acostada: huellas, rampas y tapas de sardinel, en losas trabadas al hilo de la calle.
+      vec2 h=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z), hs=vec2(.74,.37), hc=h/hs; hc.x+=.5*mod(floor(hc.y),2.); vec2 he=min(fract(hc),1.-fract(hc))*hs; float hw=max(fwidth(h.x),fwidth(h.y)), hf=smoothstep(.06,.3,hw);
+      diffuseColor.rgb*=mix(1.,mix(.80+.34*h2(floor(hc)+7.),.97,hf)*(.90+.18*n2(h*17.)*(1.-hf))*(1.-.5*mix(1.-smoothstep(.004+hw*.3,.011+hw,min(he.x,he.y)),.08,hf)),1.-wall);` : ''}`)
   }
 }
 
@@ -265,7 +281,7 @@ function roofs(mat: THREE.MeshLambertMaterial) {
     s.vertexShader = vertexWorld(s.vertexShader).replace('varying vec3 vW;', 'attribute vec4 color;\nvarying vec3 vW;\nvarying vec3 vG;\nvarying vec2 vK;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG=mat3(modelMatrix)*normal;\nvK=color.rg;')
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}
       varying vec3 vG;
-      varying vec2 vK;
+      varying vec2 vK;${GRASS}
       vec3 det=vec3(1.); vec4 slab=vec4(0.);`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       {
@@ -283,6 +299,11 @@ function roofs(mat: THREE.MeshLambertMaterial) {
         // A ras de calle solo el grano del pavimento, visto de cerca.
         det*=mix(1.,.86+.17*n2(vW.xz*6.)+.11*n2(vW.xz*23.),vK.y*(1.-smoothstep(.12,.5,w)));
         diffuseColor.rgb*=det;
+        // Ladera del Morro: la foto aérea salió borrosa y amarillenta; en las fotos del 31-dic el pasto es verde, corto y con calvas de tierra.
+        vec2 mo=(vec2(vW.x,-vW.z)-vec2(788.,330.))/vec2(96.,74.); float loma=(1.-smoothstep(.72,1.,dot(mo,mo)))*smoothstep(.45,.7,abs(g.y))*smoothstep(38.,41.,vW.y)*smoothstep(.10,.22,l);
+        if(loma>0.){ float claro=clamp(l*2.1,.55,1.35), calva=smoothstep(.62,.80,n2(vW.xz*.23+5.)*.7+n2(vW.xz*1.3)*.3);
+          vec3 pasto=mix(vec3(.110,.215,.040),vec3(.205,.275,.070),n2(vW.xz*.11)*.7+n2(vW.xz*.6)*.3); pasto=mix(grassAt(pasto)*1.25,vec3(.235,.175,.105)*(.7+.6*n2(vW.xz*9.)),calva*.42);
+          diffuseColor.rgb=mix(diffuseColor.rgb,pasto*claro,loma*.82); }
         ${SLABS('max(vK.y*smoothstep(.9,.97,abs(g.y)),smoothstep(1.9,1.4,vW.y)*smoothstep(.55,.8,abs(g.y)))')}
       }`)
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance=mix(totalEmissiveRadiance*det,slab.rgb*.22,slab.a);')
@@ -360,13 +381,17 @@ function asphalt(mat: THREE.MeshStandardMaterial) {
       float wear=(n2(p*2.8)-.5)*(1.-smoothstep(.04,.35,fw));
       float grain=(n2(p*43.)-.5)*(1.-smoothstep(.003,.047,fw));
       float flecks=(h2(floor(p*115.))-.5)*(1.-smoothstep(.002,.012,fw));
-      diffuseColor.rgb*=.94+.18*coarse+.13*wear+.26*grain+.25*flecks;`)
+      diffuseColor.rgb*=.94+.18*coarse+.13*wear+.26*grain+.25*flecks;
+      // Remiendos más oscuros, grietas selladas y el canto lavado: la calzada del centro está hecha de parches.
+      float cerca=1.-smoothstep(.02,.12,fw), remiendo=smoothstep(.66,.69,n2(p*.13+40.)+.05*n2(p*1.7)); diffuseColor.rgb*=1.-.16*remiendo;
+      float gr=abs(n2(p*.31+n2(p*1.9)*.35+90.)-.5), fis=(1.-smoothstep(.0015,.006+fw*.25,gr))*smoothstep(.5,.62,n2(p*.17+15.)); diffuseColor.rgb*=1.-.34*fis*cerca;`)
   }
 }
 
 /** Andenes y empedrado nuevos, alineados con el parque. */
 function paving(mat: THREE.MeshStandardMaterial) {
-  const slabs = mat.name.includes('Anden') ? 'vec2(1.5,1.2)' : mat.name.includes('Arena') ? 'vec2(.26,.115)' : 'vec2(.3,.24)'
+  const street = mat.name.includes('Anden')
+  const slabs = street ? 'vec2(1.5,1.2)' : mat.name.includes('Arena') ? 'vec2(.30,.105)' : 'vec2(.3,.24)'
   mat.customProgramCacheKey = () => 'piso' + slabs
   mat.onBeforeCompile = (s) => {
     s.vertexShader = vertexWorld(s.vertexShader)
@@ -375,32 +400,67 @@ function paving(mat: THREE.MeshStandardMaterial) {
       vec2 q=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z), sz=${slabs}, c=q/sz; c.x+=.5*mod(floor(c.y),2.);
       vec2 e=min(fract(c),1.-fract(c))*sz; float far=clamp(fwidth(c.y)*1.6,0.,1.);
       float joint=mix(1.-smoothstep(.004,.016,min(e.x,e.y)),.06,far);
-      diffuseColor.rgb*=mix(.84+.26*h2(floor(c)),.97,far)*(.88+.2*n2(q*.3))*(.94+.1*n2(q*9.)); diffuseColor.rgb*=1.-.5*joint;`)
+      diffuseColor.rgb*=mix(.84+.26*h2(floor(c)),.97,far)*(.88+.2*n2(q*.3))*(.94+.1*n2(q*9.)); diffuseColor.rgb*=1.-${mat.name.includes('Arena') ? '.32' : '.5'}*joint;${street ? `
+      float losa=h2(floor(c)+3.), cerca=1.-far; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.27,.262,.245)*(.8+.4*n2(q*1.7)),step(.80,losa)*.55);
+      float mugre=smoothstep(.55,.82,n2(q*.9+7.)*.6+n2(q*5.)*.4); diffuseColor.rgb*=1.-.26*mugre; diffuseColor.rgb*=.93+.14*n2(q*38.)*cerca;
+      float raja=(1.-smoothstep(.0015,.009+fwidth(q.x),abs(n2(q*1.3+40.)-.5)))*step(.62,h2(floor(c)+9.)); diffuseColor.rgb*=1.-.45*raja*cerca;
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.62,.72,.50),smoothstep(.60,.85,n2(q*2.3+17.))*joint*.9*cerca);` : ''}`)
   }
 }
 
+/** Altura 0..1 del relieve de la baldosa de los círculos: roseta, aros, hojas en voluta y una palmeta en cada esquina. */
+const MEDALLION = `
+      float cinta_(float d,float a){return 1.-smoothstep(a*.45,a,abs(d));}
+      float medallon(vec2 q){
+        float r=length(q), a=atan(q.y,q.x), h=0.;
+        h=max(h,cinta_(abs(fract(a*14./6.2831853)-.5)-.30,.16)*step(.10,r)*step(r,.30));
+        h=max(h,1.-smoothstep(.07,.10,r));
+        h=max(h,max(cinta_(r-.33,.022),max(cinta_(r-.50,.018),max(cinta_(r-.56,.016),max(cinta_(r-.84,.020),cinta_(r-.91,.022))))));
+        float s1=a*10.; h=max(h,cinta_(r-.415-.045*sin(s1),.024)*step(.34,r)*step(r,.50));
+        float s2=a*9.; h=max(h,cinta_(r-.70-.085*sin(s2),.030)*step(.57,r)*step(r,.84));
+        h=max(h,cinta_(r-.70-.060*sin(s2*2.+1.6),.026)*step(.57,r)*step(r,.84)*.85);
+        vec2 c=1.-abs(q); float rc=length(c), ac=atan(c.y,c.x);
+        if(r>.93){ h=max(h,cinta_(rc-.16-.15*abs(sin(ac*2.)),.030)); h=max(h,cinta_(rc-.33-.07*sin(ac*8.),.026)); h=max(h,1.-smoothstep(.05,.075,rc)); h=max(h,cinta_(abs(c.x-c.y)-.05*sin(rc*16.),.022)*step(rc,.42)); }
+        return h;
+      }`
 /**
  * Adoquín en abanico de los senderos del Parque Caldas: cada baldosa trae un cuarto de círculo y cuatro lo completan.
  * El color del vértice no es color: rojo y verde dicen el punto del paño, y el azul, cuántas baldosas tiene a lo largo y a lo ancho.
  */
 function cobbles(mat: THREE.MeshStandardMaterial) {
   // Adoquín y ladrillo se recortan por la misma arista en el modelo.
+  mat.roughness = .94
   mat.customProgramCacheKey = () => 'adoquin'
   mat.onBeforeCompile = (s) => {
     s.vertexShader = vertexWorld(s.vertexShader)
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}${MEDALLION}`)
       .replace('#include <color_fragment>', `
-      float cd=floor(vColor.b*63.+.5); vec2 nt=vec2(floor(cd/8.)+1.,mod(cd,8.)+1.), t=vColor.rg*nt;
+      // Azul: 64·tipo + 8·(columnas-1) + filas-1. Tipo 0 abanico, 1 medallón en relieve, 2 ladrillo en sardinel.
+      float cod=floor(vColor.b*255.+.5), tipo=floor(cod/64.), cd=mod(cod,64.); vec2 nt=vec2(floor(cd/8.)+1.,mod(cd,8.)+1.), t=vColor.rg*nt;
+      float w=max(fwidth(t.x),fwidth(t.y)), far=smoothstep(.05,.22,w);
+      if(tipo<.5){
       // Las cuatro baldosas comparten el centro (1,1) de cada paño de 2 × 2.
       vec2 q=abs(mod(t,2.)-1.);
-      float w=max(fwidth(t.x),fwidth(t.y)), far=smoothstep(.05,.22,w), r=length(q)*6., k=floor(r);
+      float r=length(q)*6., k=floor(r);
       // Dentro del círculo, hiladas curvas con las piedras trabadas; en las esquinas, cuadradas.
       float n=floor(k*1.45+1.), an=atan(q.y,max(q.x,1e-6))/1.5707963*n; vec2 c=vec2(fract(an),fract(r)), id=vec2(floor(an),k); vec2 e=min(c,1.-c)*vec2(1.5708*max(r,.5)/n,1.);
       if(r>=6.){ vec2 g=q*6.; id=floor(g)+31.; e=min(fract(g),1.-fract(g)); e.x=min(e.x,max(r-6.,0.)); }
       vec2 b=min(fract(t),1.-fract(t))*6.;
       float joint=1.-smoothstep(.05,.05+.09+w*5.,min(min(e.x,e.y),min(b.x,b.y))), v=h2(id+floor(t)*17.+floor(vW.xz*.6));
-      vec3 stone=vec3(.160,.152,.140)*mix(.72+.56*v,1.,far)*(.86+.28*n2(vW.xz*1.1))*(.9+.2*n2(vW.xz*38.));
-      diffuseColor.rgb=mix(mix(stone,vec3(.035,.034,.032),joint*.85),vec3(.126,.120,.111)*(.88+.24*n2(vW.xz*1.1)),far);`)
+      vec3 stone=vec3(.172,.170,.165)*mix(.84+.32*v,1.,far)*(.86+.28*n2(vW.xz*1.1))*(.9+.2*n2(vW.xz*38.));
+      diffuseColor.rgb=mix(mix(stone,vec3(.060,.059,.056),joint*.62),vec3(.140,.138,.133)*(.88+.24*n2(vW.xz*1.1)),far);
+      } else if(tipo<1.5){
+      // Medallón fundido: la luz rasante sale de comparar el relieve en dos puntos vecinos.
+      vec2 q=mod(t,2.)-1., b=min(fract(t),1.-fract(t)); float o=.016+w*.6;
+      float luz=(medallon(q)-medallon(q+vec2(o,o*.55)))*1.15, hueco=1.-medallon(q);
+      float corte=1.-smoothstep(.008,.026+w,min(b.x,b.y)), pinta=step(.985,h2(floor(vW.xz*210.)))*(1.-smoothstep(.002,.008,fwidth(vW.x)));
+      vec3 base=vec3(.152,.149,.144)*(.86+.26*n2(vW.xz*1.3))*(.92+.16*n2(vW.xz*44.))*mix(.93+.14*h2(floor(t)+floor(vW.xz*.4)),1.,far);
+      base*=mix(1.+clamp(luz*.55,-.38,.42)-.16*hueco*hueco,.90,far); base+=pinta*.16;
+      diffuseColor.rgb=mix(base,vec3(.055,.053,.050),corte*.55*(1.-far*.7));
+      } else {
+      vec2 b=min(fract(t),1.-fract(t))*vec2(.12,.27); float junta=1.-smoothstep(.003,.010+w*.1,min(b.x,b.y));
+      diffuseColor.rgb=vec3(.56,.465,.375)*mix(.84+.28*h2(floor(t)+floor(vColor.rg*9.)+floor(vW.xz*6.)),.97,far)*(.9+.16*n2(vW.xz*9.))*(1.-.34*junta*(1.-far*.6));
+      }`)
   }
 }
 
@@ -414,6 +474,24 @@ function bigSlabs(mat: THREE.MeshStandardMaterial) {
       vec2 q=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z)/1.45, e=min(fract(q),1.-fract(q))*1.45; float w=max(fwidth(vW.x),fwidth(vW.z)), far=smoothstep(.12,.7,w);
       float joint=mix(1.-smoothstep(.012+w*.4,.03+w*1.4,min(e.x,e.y)),.05,far);
       diffuseColor.rgb*=mix(.80+.34*h2(floor(q)),.97,far)*(.80+.32*n2(vW.xz*.7))*(.93+.13*n2(vW.xz*23.)*(1.-far))*(1.-.55*joint);`)
+  }
+}
+
+/** Lajas irregulares de los senderos del Morro: piedra grande partida, con tierra y pasto en las juntas. */
+function flagstones(mat: THREE.MeshStandardMaterial) {
+  mat.roughness = .95
+  mat.customProgramCacheKey = () => 'laja-monte'
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = vertexWorld(s.vertexShader)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      vec2 q=vW.xz/vec2(.66,.55)+(vec2(n2(vW.xz*2.1),n2(vW.xz*2.1+30.))-.5)*.34, ci=floor(q), id=ci, dl=vec2(0.); float w=max(fwidth(q.x),fwidth(q.y)), far=smoothstep(.25,.9,w), d1=9.;
+      if(far<1.) for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=ci+vec2(i,j), o=g+.5+(vec2(h2(g),h2(g+37.))-.5)*.72-q; float d=dot(o,o); if(d<d1){d1=d;id=g;dl=o;} }
+      float borde=9.; if(far<1.) for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=ci+vec2(i,j), o=g+.5+(vec2(h2(g),h2(g+37.))-.5)*.72-q, e=o-dl; if(dot(e,e)>1e-4) borde=min(borde,dot(.5*(o+dl),normalize(e))); }
+      float junta=1.-smoothstep(.03+.05*n2(vW.xz*3.3),.085+.07*n2(vW.xz*3.3)+w*.6,borde), tono=h2(id+3.);
+      vec3 piedra=mix(vec3(.90,.92,.97),vec3(1.18,1.06,.88),step(.55,h2(id+21.)))*(.74+.5*tono)*(.84+.30*n2(vW.xz*9.))*(.92+.16*n2(vW.xz*41.))*(1.-.18*(1.-smoothstep(.08,.16,borde)));
+      vec3 tierra=mix(vec3(.34,.245,.17),vec3(.27,.38,.13),smoothstep(.52,.74,n2(vW.xz*1.6)))*(.7+.5*n2(vW.xz*19.));
+      diffuseColor.rgb*=mix(mix(piedra,tierra,junta),vec3(.88,.84,.76),far);`)
   }
 }
 
@@ -433,12 +511,13 @@ function rubble(mat: THREE.MeshStandardMaterial) {
 
 /** Empedrado de piedra redonda de río, cada una de su tamaño y tono, asentada en argamasa oscura. */
 function riverStones(mat: THREE.MeshStandardMaterial) {
-  mat.customProgramCacheKey = () => 'empedrado'
+  const menudo = mat.name.includes('Guijarro')
+  mat.customProgramCacheKey = () => 'empedrado' + menudo
   mat.onBeforeCompile = (s) => {
     s.vertexShader = vertexWorld(s.vertexShader)
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-      vec2 q=vW.xz/vec2(.21,.17), ci=floor(q), id=ci; float w=max(fwidth(q.x),fwidth(q.y)), far=smoothstep(.25,.9,w), d1=9., d2=9.;
+      vec3 nc=abs(normalize(cross(dFdx(vW),dFdy(vW)))); vec2 q=(nc.y>.55?vW.xz:vec2(nc.x>nc.z?vW.z:vW.x,vW.y))/${menudo ? 'vec2(.062,.05)' : 'vec2(.21,.17)'}, ci=floor(q), id=ci; float w=max(fwidth(q.x),fwidth(q.y)), far=smoothstep(.25,.9,w), d1=9., d2=9.;
       if(far<1.) for(int j=-1;j<=1;j++) for(int i=-1;i<=1;i++){ vec2 g=ci+vec2(i,j), o=g+.5+(vec2(h2(g),h2(g+37.))-.5)*.62-q; float d=length(o); if(d<d1){d2=d1;d1=d;id=g;} else d2=min(d2,d); }
       float v=h2(id+5.), edge=(d2-d1)*.5, joint=1.-smoothstep(.03,.12+w*.6,edge), dome=.80+.34*smoothstep(.04,.38,edge), dirt=.80+.36*n2(vW.xz*.45);
       vec3 stone=mix(vec3(.86,.84,.80),vec3(1.12,1.0,.82),step(.72,h2(id+11.)))*(.62+.72*v)*dome;
@@ -450,16 +529,17 @@ function riverStones(mat: THREE.MeshStandardMaterial) {
  * desde arriba. Los frentes de cada grada y los muros tienen su propio
  * plano de proyección para que la piedra no se estire en vertical. */
 function hillStone(mat: THREE.MeshStandardMaterial) {
-  const wall = mat.name.includes('Muro piedra')
+  const cobble = mat.name.includes('Canto rodado')
+  const wall = mat.name.includes('Muro piedra') || cobble
   mat.roughness = .94
-  mat.customProgramCacheKey = () => 'quingos-' + (wall ? 'muro' : 'paso')
+  mat.customProgramCacheKey = () => 'quingos-' + (cobble ? 'canto' : wall ? 'muro' : 'paso')
   mat.onBeforeCompile = (s) => {
     s.vertexShader = vertexWorld(s.vertexShader)
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
       vec3 slope=abs(normalize(cross(dFdx(vW),dFdy(vW))));
       vec2 plane=slope.y>.58 ? vW.xz : vec2(slope.x>slope.z?vW.z:vW.x,vW.y);
-      vec2 grid=plane/${wall ? 'vec2(.268,.211)' : 'vec2(.174,.143)'};
+      vec2 grid=plane/${cobble ? 'vec2(.128,.098)' : wall ? 'vec2(.268,.211)' : 'vec2(.174,.143)'};
       float spread=max(fwidth(grid.x),fwidth(grid.y));
       float far=smoothstep(.21,.87,spread);
       float grain=(1.-smoothstep(.054,.29,spread))*(n2(plane*38.)-.5);
@@ -480,11 +560,26 @@ function hillStone(mat: THREE.MeshStandardMaterial) {
       float highlight=(.56+roundness*.43-.37*norm.y+.20*norm.x);
       vec3 rock=mix(vec3(.66,.69,.67),vec3(1.18,1.08,.93),tone);
       rock*=highlight*(.56+.88*h2(id+17.));
-      vec3 fill=${wall ? 'vec3(.24,.229,.21)' : 'vec3(.53,.50,.46)'};
+      vec3 fill=${cobble ? 'vec3(.92,.86,.76)' : wall ? 'vec3(.24,.229,.21)' : 'vec3(.53,.50,.46)'};
       vec3 rough=mix(mix(rock,fill,joint),vec3(.699,.67,.636),far);
       float moss=smoothstep(.63,.94,patina+.19*grain+.092*joint);
-      vec3 wet=mix(vec3(1.),vec3(.54,.742,.268),moss*${wall?'1.':'.46'});
+      vec3 wet=mix(vec3(1.),vec3(.54,.742,.268),moss*${cobble ? '.12' : wall ? '.45' : '.46'});
       diffuseColor.rgb*=wet*rough*(.73+.4*patina+.44*grain+.15*n2(plane*6.3));`)
+  }
+}
+
+/** Mármol gris claro del pórtico del banco: placas pulidas con la veta cruzada. */
+function marble(mat: THREE.MeshStandardMaterial) {
+  mat.roughness = .32
+  mat.customProgramCacheKey = () => 'marmol'
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = vertexWorld(s.vertexShader)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      vec2 p=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z), sz=vec2(1.2,.6), c=p/sz; c.x+=.5*mod(floor(c.y),2.); vec2 id=floor(c), e=min(fract(c),1.-fract(c))*sz;
+      float w=max(fwidth(p.x),fwidth(p.y)), far=smoothstep(.05,.5,w), k=h2(id+4.); vec2 v=p*vec2(1.3+k,4.2)+k*19.;
+      float veta=abs(n2(v+1.7*n2(v*1.9))-.5)*2., hilo=(1.-smoothstep(.0,.16,veta))*(1.-far);
+      diffuseColor.rgb*=(.80+.20*k)*(.90+.16*n2(p*2.3))*(1.-.30*hilo)*(1.-.35*(1.-smoothstep(.002+w*.3,.006+w,min(e.x,e.y)))*(1.-far));`)
   }
 }
 
@@ -509,7 +604,18 @@ function gravel(mat: THREE.MeshStandardMaterial) {
 /** Hojas de los árboles del parque: dejan pasar algo de sol, así la sombra no queda negra. */
 function leaves(mat: THREE.MeshStandardMaterial) {
   mat.customProgramCacheKey = () => 'hojas'
-  mat.onBeforeCompile = (s) => { s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*vec3(.62,.60,.40);') }
+  mat.onBeforeCompile = (s) => { 
+    s.vertexShader = vertexWorld(s.vertexShader)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      // Troncos y ramas comparten malla con las hojas: la corteza se reconoce por ser más roja que verde.
+      float corteza=smoothstep(1.02,1.12,diffuseColor.r/max(diffuseColor.g,.001)), cerca=1.-smoothstep(.02,.16,length(fwidth(vW)));
+      // La tierra pisada al pie es casi horizontal y no lleva vetas de corteza
+      float tierra=corteza*smoothstep(.72,.86,abs(normalize(cross(dFdx(vW),dFdy(vW))).y)); corteza-=tierra; diffuseColor.rgb*=mix(1.,.72+.56*n2(vW.xz*6.),tierra*cerca);
+      diffuseColor.rgb*=mix(1.,.80+.40*n2(vec2(vW.x+vW.y*.7,vW.z-vW.y*.9)*5.),cerca*(1.-corteza));
+      if(corteza>0.){ float gira=n2(vec2(vW.y*.9,vW.x+vW.z))*.5, veta=n2(vec2((vW.x-vW.z)*17.+gira*6.,vW.y*2.3))*.6+n2(vec2((vW.x+vW.z)*31.,vW.y*5.1))*.4, liquen=smoothstep(.56,.80,n2(vec2((vW.x+vW.z)*7.3,vW.y*5.1))*.62+n2(vec2((vW.x-vW.z)*19.,vW.y*15.))*.38);
+        vec3 palo=diffuseColor.rgb*mix(1.,.42+1.15*veta,cerca); palo=mix(palo,vec3(.23,.24,.19),liquen*.32*cerca); diffuseColor.rgb=mix(diffuseColor.rgb,palo,corteza); }`)
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*mix(vec3(.62,.60,.40),vec3(.22),corteza);') }
 }
 
 /** Mismo color y coordenadas en el parque y en el talud que llega al sendero. */
@@ -517,8 +623,13 @@ const GRASS = `
       vec3 grassAt(vec3 color) {
         float w=max(fwidth(vW.x),fwidth(vW.z));
         float fine=mix(n2(vW.xz*17.)*.6+n2(vW.xz*41.)*.4,.5,clamp(w*9.,0.,1.));
+        // Parque Caldas: césped oliva y ralo, con tierra al pie de los árboles; las franjas sembradas son de tierra negra (7016, 7098, 7152, 7169).
+        vec2 pp=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z)-vec2(43.35,62.3), pc=abs(pp);
+        float lado=max(pc.x,pc.y), parque=1.-smoothstep(37.4,38.4,lado), franja=parque*smoothstep(34.5,34.9,lado)*(pp.y<-34.4||pp.x>34.4?1.:.35);
         vec3 blades=color*(.62+.55*n2(vW.xz*.55))*(.6+.85*fine);
-        return mix(blades,vec3(.10,.07,.045),smoothstep(.70,.9,n2(vW.xz*.9+9.))*.6);
+        blades=mix(blades,dot(blades,vec3(.35,.55,.1))*vec3(1.02,1.12,.50),.55*parque); blades*=mix(vec3(.84,.90,1.04),vec3(1.),parque);
+        float pelado=n2(vW.xz*.9+9.)*.65+n2(vW.xz*.33+3.)*.35;
+        return mix(blades,vec3(.115,.082,.052)*(.7+.6*fine),max(smoothstep(mix(.62,.50,parque),mix(.86,.72,parque),pelado)*.75,franja*.8));
       }`
 
 /** Prado de las jardineras. */
