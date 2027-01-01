@@ -44,7 +44,7 @@ export class Game {
   light: Light = 'dia'
   private below: Hit = { point: new THREE.Vector3(), normal: new THREE.Vector3(), distance: 0 }
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.5); private sunDir = new THREE.Vector3(...plaza(-0.5, 0.75, 0.85)).normalize()
-  private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>; private hemi = new THREE.HemisphereLight(0xdcecff, 0x9c8f7c, 1.75); private intro: Intro; private dusk: Dusk; private marker: THREE.Group; private aim: Aim; private ray = new THREE.Vector3(); private at = new THREE.Vector3(); private near = new THREE.Vector3(); private acc = 0; private last = 0; private raf = 0; private hudAt = 0; private slowFrames = 0; private ro: ResizeObserver; private dead = false
+  private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>; private hemi = new THREE.HemisphereLight(0xe6edf5, 0xa39a8c, 1.8); private intro: Intro; private dusk: Dusk; private marker: THREE.Group; private aim: Aim; private ray = new THREE.Vector3(); private at = new THREE.Vector3(); private near = new THREE.Vector3(); private acc = 0; private last = 0; private raf = 0; private hudAt = 0; private slowFrames = 0; private ro: ResizeObserver; private dead = false
 
   constructor(private canvas: HTMLCanvasElement, private onHud: (h: Hud) => void, readonly touch: boolean) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })

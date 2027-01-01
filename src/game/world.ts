@@ -12,7 +12,7 @@ export type Collider = { bvh: MeshBVH; box: THREE.Box3; tag?: string }
 /** `mejorado`: calles, plaza y edificios remodelados. `escaneo`: la fotogrametría original, tal cual. */
 export type Version = 'mejorado' | 'escaneo'
 type Layer = { group: THREE.Group; bounds: THREE.Box3; colliders: Collider[]; detail?: CityDetail }
-const FILES: Record<Version, string> = { mejorado: 'popayan.glb?v=46', escaneo: 'escaneo.glb' }, WEIGHT: Record<Version, number> = { mejorado: 52922152, escaneo: 3_703_464 }
+const FILES: Record<Version, string> = { mejorado: 'popayan.glb?v=47', escaneo: 'escaneo.glb' }, WEIGHT: Record<Version, number> = { mejorado: 54682736, escaneo: 3_703_464 }
 
 const _box = new THREE.Box3(), _p = new THREE.Vector3(), _d = new THREE.Vector3(), _ray = new THREE.Ray(), _v = new THREE.Vector3()
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0))
@@ -98,17 +98,20 @@ export class World {
         m.castShadow = m.receiveShadow = true
         const name = mat.name
         if (name.startsWith('w_Teja')) mat.side = THREE.DoubleSide
+        if (name.startsWith('w_Farol vidrio')) { mat.emissive.setRGB(.5, .45, .33); mat.emissiveIntensity = .22; mat.roughness = .35 }
         if (name === 'w_Farol') {
           mat.emissive.setRGB(0.95, 0.88, 0.68)
           mat.emissiveIntensity = 0.32
         }
         if (/Sillar|Ladrillo (puente|claro)|Piedra (cuneta|sardinel)|_Laja/.test(name)) masonry(mat)
-        else if (/Cal|Ladrillo|Laja|Gris|Teja|Terracota|Rojo|Granito|Hormigon|Piedra (clara|tallada)/.test(name)) weather(mat)
-        if (/Anden|Arena/.test(name)) paving(mat)
+        else if (/Cal|Ladrillo|Laja|Gris|Teja|Terracota|Rojo|Granito|Hormigon|Placa ocre|Pedestal base|Piedra (clara|tallada|portada)/.test(name)) weather(mat)
+        if (name.includes('Vidrio oscuro')) curtains(mat)
+        if (name.includes('Arena')) parkBricks(mat)
+        else if (/Anden/.test(name)) paving(mat)
         if (name.startsWith('w_Escalinata')) weather(mat)
         if (name.startsWith('w_Paso peatonal')) m.visible = false
         if (name.startsWith('w_Asfalto')) asphalt(mat)
-        if (name.startsWith('w_Pintura ')) {
+        if (/^w_(Pintura|Rampa) /.test(name)) {
           m.castShadow = false
           roadPaint(mat)
         }
@@ -150,7 +153,7 @@ export class World {
       // Los senderos escalonados tienen su propio perfil de circulación
       // entre las huellas y descansos. La esfera sigue el centro de la pisada.
       const materialName = (m.material as THREE.Material).name
-      const visualOnly = materialName.startsWith('w_Pintura ') || materialName.startsWith('w_Escalinata')
+      const visualOnly = /^w_(Pintura|Rampa) /.test(materialName) || materialName.startsWith('w_Escalinata')
       const src = m.geometry.attributes.position, pos = new Float32Array(src.count * 3)
       for (let j = 0; j < src.count; j++) { _v.fromBufferAttribute(src, j).applyMatrix4(m.matrixWorld); _v.toArray(pos, j * 3) }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3))
@@ -219,19 +222,20 @@ export class World {
 /** Manchas y chorreaduras sobre la cal, calculadas en el sombreador: sin texturas que descargar. */
 function weather(mat: THREE.MeshStandardMaterial) {
   // La mugre del zócalo se mide desde la plaza; los sitios de más lejos están a otra altura.
-  const foot = /crema|blanca|ocre|naranja|Terracota|Rojo|Granito/.test(mat.name) ? '0.' : 'smoothstep(2.1,.2,vW.y+n3(vW*1.6)*1.6)'
+  const foot = /crema|blanca|ocre|naranja|Terracota|Rojo|Granito|Pedestal/.test(mat.name) ? '0.' : 'smoothstep(2.1,.2,vW.y+n3(vW*1.6)*1.6)'
   // Solo la cal pintada se descascara. Nada de letras ni rayones: manchas, parches, grietas y el filo del aguacero.
+  const estriada = /estriada/.test(mat.name)
   const plaster = /Cal/.test(mat.name) ? `
       { float fw=length(fwidth(vW)), cerca=1.-smoothstep(.012,.11,fw), media=1.-smoothstep(.06,.5,fw);
         vec3 nw=normalize(cross(dFdx(vW),dFdy(vW))); float pared=1.-smoothstep(.25,.5,abs(nw.y));
-        float mapa=n3(vW*.9+31.)*.55+n3(vW*3.3)*.30+n3(vW*11.)*.15+foot*.05, piel=smoothstep(.735,.748,mapa)*pared, orilla=smoothstep(.712,.735,mapa)*pared-piel;
-        vec3 pa=diffuseColor.rgb*mix(vec3(.90,.86,.78),vec3(.80,.72,.60),smoothstep(.76,.84,mapa))*(.92+.16*n3(vW*26.));
+        float mapa=n3(vW*.9+31.)*.55+n3(vW*3.3)*.30+n3(vW*11.)*.15+foot*.05, piel=smoothstep(.800,.812,mapa)*pared, orilla=smoothstep(.780,.800,mapa)*pared-piel;
+        vec3 pa=diffuseColor.rgb*mix(vec3(.90,.86,.78),vec3(.80,.72,.60),smoothstep(.82,.88,mapa))*(.92+.16*n3(vW*26.));
         diffuseColor.rgb=mix(diffuseColor.rgb,pa,piel*media*.85); diffuseColor.rgb*=1.-.08*orilla*media;
         float llana=n3(vW*vec3(5.,3.2,5.)), o=n3(vW*vec3(5.,3.2,5.)+vec3(0.,.22,0.)); diffuseColor.rgb*=1.+clamp((llana-o)*.30,-.07,.07)*cerca*pared;
         diffuseColor.rgb*=1.-.10*(n3(vW*47.)-.35)*cerca*pared; }` : ''
   // Las casas del centro. Va en la clave: si no, dos cales comparten programa y gana la que compile primero.
-  const bright = /Cal blanca casco/.test(mat.name)
-  mat.customProgramCacheKey = () => 'cal' + foot + !!plaster + bright
+  const bright = /_Cal( blanca| blanca casco| estriada)?$/.test(mat.name.replace(/\.\d+$/, ''))
+  mat.customProgramCacheKey = () => 'cal' + foot + !!plaster + bright + estriada
   mat.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;')
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
@@ -243,9 +247,10 @@ function weather(mat: THREE.MeshStandardMaterial) {
       float big=n3(vW*.55)*.6+n3(vW*2.1)*.4, run=n3(vec3(vW.x*4.,vW.y*.3,vW.z*4.)), fine=n3(vW*14.);
       float foot=${foot};
       diffuseColor.rgb*=mix(1.,${/Cal/.test(mat.name) ? '.95' : '.86'},smoothstep(.35,.8,big))*mix(1.,${/Cal/.test(mat.name) ? '.95' : '.87'},smoothstep(.55,.9,run))*(.96+.07*fine);
-      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.72,.65,.56),foot*${/Cal/.test(mat.name) ? '.34' : '.7'});${plaster}`)
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.72,.65,.56),foot*${/Cal/.test(mat.name) ? '.16' : '.7'});${plaster}${estriada ? `
+      { vec3 nr=normalize(cross(dFdx(vW),dFdy(vW))); vec2 tr=normalize(vec2(-nr.z,nr.x)+1e-5); float u=dot(vW.xz,tr)/.17, fu=fwidth(u); diffuseColor.rgb*=1.-.13*smoothstep(.30,.5,abs(fract(u)-.5))*(1.-smoothstep(.15,.6,fu))*(1.-smoothstep(.3,.6,abs(nr.y))); }` : ''}`)
     // La cal blanca a la sombra sigue viéndose blanca: devuelve la luz de la calle y del cielo.
-    if (bright) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n      totalEmissiveRadiance+=diffuseColor.rgb*vec3(.20,.195,.185)*smoothstep(.25,.6,diffuseColor.g);')
+    if (bright) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n      totalEmissiveRadiance+=diffuseColor.rgb*hemisphereLights[0].skyColor*(.155+.16*smoothstep(-.3,-.9,normalize(cross(dFdx(vW),dFdy(vW))).y))*smoothstep(.25,.6,diffuseColor.g);')
   }
 }
 
@@ -257,9 +262,12 @@ const NOISE = `
 const SLABS = (cover: string) => `
         vec2 pq=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z), pc=abs(pq-vec2(43.8,60.8)); float pz=(${cover})*step(pc.x,57.)*step(pc.y,58.5);
         if(pz>0.){
-          vec2 sz=vec2(.50,.20), s=pq/sz; s.x+=.5*mod(floor(s.y),2.); vec2 e=min(fract(s),1.-fract(s))*sz; float fw=max(fwidth(pq.x),fwidth(pq.y)), lejos=smoothstep(.05,.22,fw);
-          float junta=mix(1.-smoothstep((.002+fw*.3),.007+fw,min(e.x,e.y)),.10,lejos), tono=mix(.86+.24*h2(floor(s)),.98,lejos)*(.86+.2*n2(pq*.22)+.08*n2(pq*1.3))*(.95+.09*n2(pq*31.)*(1.-lejos));
-          slab=vec4(vec3(.222,.224,.224)*tono*(1.-.40*junta),pz*.96); diffuseColor.rgb=mix(diffuseColor.rgb,slab.rgb,slab.a);
+          // Hiladas de 20 y 28 cm con piezas de largo distinto, como en IMG_7443 y 7529 (1-ene-2027).
+          float ht=pq.y/.56, hb=floor(ht), hf=(ht-hb)*.56, hi=step(.165,hf)+step(.33,hf), hh=hi>1.5?.23:.165, hy=hf-hi*.165, hl=hi>1.5?.38:.42, id=hb*3.+hi;
+          float hx=pq.x/hl+h2(vec2(id,3.))*.55+.5*mod(id,2.), hc=floor(hx), fw=max(fwidth(pq.x),fwidth(pq.y)), lejos=smoothstep(.05,.22,fw); vec2 e=vec2(min(hx-hc,1.-hx+hc)*hl,min(hy,hh-hy));
+          float junta=mix(1.-smoothstep((.002+fw*.3),.008+fw,min(e.x,e.y)),.10,lejos), tono=mix(.80+.22*h2(vec2(hc,id)),.91,lejos)*(.84+.24*n2(pq*.22)+.08*n2(pq*1.3))*(.93+.13*n2(pq*31.)*(1.-lejos));
+          vec3 piedra=mix(vec3(.158,.157,.152),vec3(.170,.147,.122),clamp(n2(pq*.13+9.)*.75+mix(.5*h2(vec2(hc,id)+5.),.25,lejos)-.12,0.,1.));
+          slab=vec4(piedra*tono*(1.-.46*junta),pz*.96); diffuseColor.rgb=mix(diffuseColor.rgb,slab.rgb,slab.a);
         }`
 const vertexWorld = (v: string) => v.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;')
 
@@ -393,27 +401,78 @@ function asphalt(mat: THREE.MeshStandardMaterial) {
       diffuseColor.rgb*=.94+.18*coarse+.13*wear+.26*grain+.25*flecks;
       // Remiendos más oscuros, grietas selladas y el canto lavado: la calzada del centro está hecha de parches.
       float cerca=1.-smoothstep(.02,.12,fw), remiendo=smoothstep(.66,.69,n2(p*.13+40.)+.05*n2(p*1.7)); diffuseColor.rgb*=1.-.16*remiendo;
-      float gr=abs(n2(p*.31+n2(p*1.9)*.35+90.)-.5), fis=(1.-smoothstep(.0015,.006+fw*.25,gr))*smoothstep(.5,.62,n2(p*.17+15.)); diffuseColor.rgb*=1.-.34*fis*cerca;`)
+      float gr=abs(n2(p*.31+n2(p*1.9)*.35+90.)-.5), fis=(1.-smoothstep(.0015,.006+fw*.25,gr))*smoothstep(.5,.62,n2(p*.17+15.)); diffuseColor.rgb*=1.-.34*fis*cerca;
+      // Calle 5 de la carrera 11 a la 8: placas de concreto con estriado transversal, no asfalto (IMG_7199 a 7275).
+      vec2 c5=mat2(.9455,.3256,-.3256,.9455)*vec2(p.x,-p.y); float en5=step(-3.5,c5.y)*step(c5.y,13.)*max(step(-430.,c5.x)*step(c5.x,-318.5),max(step(-309.5,c5.x)*step(c5.x,-222.),step(-207.5,c5.x)*step(c5.x,-121.5)));
+      if(en5>0.){
+        float fx5=fwidth(c5.x), est=abs(fract(c5.x/.034)-.5)*2., pl=fract(c5.x/4.6)*4.6, ce=abs(c5.y-4.9-(c5.x+300.)*.018);
+        vec3 co5=vec3(.262,.252,.232)*(.84+.14*h2(vec2(floor(c5.x/4.6),step(0.,c5.y-4.9-(c5.x+300.)*.018)))+.22*(n2(p*.55)-.5)+.14*(n2(p*5.)-.5)); co5*=1.-.20*est*(1.-smoothstep(.006,.03,fx5));
+        co5*=1.-.42*(1.-smoothstep(.006,.014+fx5,min(min(pl,4.6-pl),ce)))*(1.-smoothstep(.05,.3,fx5)); co5*=1.-.22*smoothstep(.62,.80,n2(p*.9+31.)); diffuseColor.rgb=co5;
+      }`)
+  }
+}
+
+/** Vidrios con cortina: cada ventana refleja el cielo distinto y deja ver una tela clara detrás, no un hueco negro (IMG_7529 y 7543). */
+function curtains(mat: THREE.MeshStandardMaterial) {
+  mat.roughness = .22
+  mat.customProgramCacheKey = () => 'vidrio-cortina'
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = vertexWorld(s.vertexShader)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      vec3 nv=normalize(cross(dFdx(vW),dFdy(vW))); vec2 tv=normalize(vec2(-nv.z,nv.x)+1e-5); float uv5=dot(vW.xz,tv), cv=h2(floor(vec2(uv5/1.9,vW.y/3.2))), lj=smoothstep(.01,.08,fwidth(uv5));
+      float tela=step(.38,cv), pliegue=mix(.82+.30*n2(vec2(uv5*17.,cv*40.)),.95,lj), vel=n2(vec2(uv5*1.3,vW.y*.9)+cv*9.);
+      diffuseColor.rgb=mix(vec3(.050,.056,.064)+.07*vel,vec3(.235,.240,.245)*pliegue*(.7+.5*vel),tela);`)
+  }
+}
+
+/** Ladrillo durazno del Parque Caldas, de 26 × 7 cm, con el aparejo de cada sitio: en sardinel contra los bordillos, al hilo del octógono alrededor
+ * de Caldas, radial en el aro y a lo largo de cada sendero. La plataforma del monumento lleva ladrillo rojizo en diagonal (IMG_7377 y 7391). */
+function parkBricks(mat: THREE.MeshStandardMaterial) {
+  mat.roughness = .9
+  mat.customProgramCacheKey = () => 'ladrillo-parque'
+  mat.onBeforeCompile = (s) => {
+    s.vertexShader = vertexWorld(s.vertexShader)
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+      { vec2 q=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z), p=mat2(1.0029,-.0116,-.0205,1.0063)*(q-vec2(43.35,62.325)), ap=abs(p), sg=vec2(p.x<0.?-1.:1.,p.y<0.?-1.:1.);
+        float w=max(fwidth(q.x),fwidth(q.y)), a=max(ap.x,ap.y), b=min(ap.x,ap.y), r=length(p), rec=a-4., dia=(a+b-6.25)*.70711, d8=max(rec,dia);
+        vec2 eje=ap.x>ap.y?vec2(sg.x,0.):vec2(0.,sg.y), cru=sg*.70711, n=rec>dia?eje:cru, e, u; float sardinel=0.;
+        bool tabla=d8<-.05;
+        if(tabla){ e=vec2(.70711); u=vec2(dot(p,e),dot(p,vec2(-e.y,e.x))); if(d8>-.50){ e=vec2(-n.y,n.x); u=vec2(-d8-.24,dot(p,e)); sardinel=1.; } }
+        else if(d8<.27){ e=vec2(-n.y,n.x); u=vec2(d8,dot(p,e)); sardinel=1.; }
+        else if(r<5.85){ e=vec2(-n.y,n.x); u=vec2(dot(p,e),d8); }
+        else if(r<6.12){ u=vec2(r-5.85,atan(p.y,p.x)*6.01); sardinel=1.; }
+        else { float lado=b, diag=(a-b)*.70711; bool enDiag=diag<1.69; e=enDiag?cru:eje; float fuera=enDiag?diag:b;
+          if(!enDiag&&b>1.69){ if(a>31.&&a<34.7) e=vec2(-eje.y,eje.x); else if(abs(r-26.)<1.75) { e=vec2(-p.y,p.x)/r; } }
+          u=vec2(dot(p,e),dot(p,vec2(-e.y,e.x))); if(!enDiag&&b>1.69&&a<31.&&abs(r-26.)<1.75) u=vec2(atan(p.y,p.x)*26.,r);
+          if(fuera>1.42&&fuera<1.69&&r>7.6&&r<24.2){ u=vec2(fuera-1.42,dot(p,e)); sardinel=1.; } }
+        vec2 sz=tabla?vec2(.25,.085):vec2(.26,.072), c=u/sz; c.x+=(1.-sardinel)*.5*mod(floor(c.y),2.);
+        vec2 id=floor(c), m=min(fract(c),1.-fract(c))*sz; float far=smoothstep(.012,.075,w), v=h2(id+sardinel*17.), v2=h2(id+41.);
+        float junta=mix(1.-smoothstep(.0015+w*.25,.0055+w,min(m.x,m.y)),.13,far), grano=step(.80,h2(floor(q*260.)))*(1.-smoothstep(.0012,.005,w));
+        vec3 durazno=mix(mix(vec3(.60,.365,.200),vec3(.66,.425,.255),v),vec3(.50,.235,.115),step(.91,v2)*(1.-far)+.05*far), rojizo=mix(vec3(.245,.120,.080),vec3(.30,.185,.130),v); rojizo=mix(rojizo,vec3(.215,.185,.155),step(.80,v2)*(1.-far)+.15*far);
+        vec3 k=tabla?rojizo:durazno; k*=mix(.88+.22*v,1.,far)*(.86+.24*n2(q*.55))*(.93+.13*n2(q*7.)); k*=1.-.38*grano; k*=1.-.62*junta; diffuseColor.rgb=k; }`)
   }
 }
 
 /** Andenes y empedrado nuevos, alineados con el parque. */
 function paving(mat: THREE.MeshStandardMaterial) {
   const street = mat.name.includes('Anden')
-  const slabs = street ? 'vec2(1.5,1.2)' : mat.name.includes('Arena') ? 'vec2(.30,.105)' : 'vec2(.3,.24)'
-  mat.customProgramCacheKey = () => 'piso' + slabs
+  const slabs = /loseta roja/.test(mat.name) ? 'vec2(.2,.1)' : /losetas/.test(mat.name) ? 'vec2(.6,.4)' : street ? 'vec2(1.5,1.2)' : 'vec2(.3,.24)'
+  mat.customProgramCacheKey = () => 'piso' + slabs + mat.name.includes('Anden plaza')
   mat.onBeforeCompile = (s) => {
     s.vertexShader = vertexWorld(s.vertexShader)
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>${NOISE}`)
-      .replace('#include <color_fragment>', `#include <color_fragment>
+      .replace('#include <color_fragment>', `#include <color_fragment>${mat.name.includes('Anden plaza') ? `
+      { vec4 slab=vec4(0.);${SLABS('1.')} }` : `
       vec2 q=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z), sz=${slabs}, c=q/sz; c.x+=.5*mod(floor(c.y),2.);
       vec2 e=min(fract(c),1.-fract(c))*sz; float far=clamp(fwidth(c.y)*1.6,0.,1.);
       float joint=mix(1.-smoothstep(.004,.016,min(e.x,e.y)),.06,far);
-      diffuseColor.rgb*=mix(.84+.26*h2(floor(c)),.97,far)*(.88+.2*n2(q*.3))*(.94+.1*n2(q*9.)); diffuseColor.rgb*=1.-${mat.name.includes('Arena') ? '.32' : '.5'}*joint;${street ? `
+      diffuseColor.rgb*=mix(.84+.26*h2(floor(c)),.97,far)*(.88+.2*n2(q*.3))*(.94+.1*n2(q*9.)); diffuseColor.rgb*=1.-.5*joint;${street ? `
       float losa=h2(floor(c)+3.), cerca=1.-far; diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.27,.262,.245)*(.8+.4*n2(q*1.7)),step(.80,losa)*.55);
       float mugre=smoothstep(.55,.82,n2(q*.9+7.)*.6+n2(q*5.)*.4); diffuseColor.rgb*=1.-.26*mugre; diffuseColor.rgb*=.93+.14*n2(q*38.)*cerca;
       float raja=(1.-smoothstep(.0015,.009+fwidth(q.x),abs(n2(q*1.3+40.)-.5)))*step(.62,h2(floor(c)+9.)); diffuseColor.rgb*=1.-.45*raja*cerca;
-      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.62,.72,.50),smoothstep(.60,.85,n2(q*2.3+17.))*joint*.9*cerca);` : ''}`)
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.62,.72,.50),smoothstep(.60,.85,n2(q*2.3+17.))*joint*.9*cerca);` : ''}`}`)
   }
 }
 
@@ -456,19 +515,19 @@ function cobbles(mat: THREE.MeshStandardMaterial) {
       if(r>=6.){ vec2 g=q*6.; id=floor(g)+31.; e=min(fract(g),1.-fract(g)); e.x=min(e.x,max(r-6.,0.)); }
       vec2 b=min(fract(t),1.-fract(t))*6.;
       float joint=1.-smoothstep(.05,.05+.09+w*5.,min(min(e.x,e.y),min(b.x,b.y))), v=h2(id+floor(t)*17.+floor(vW.xz*.6));
-      vec3 stone=vec3(.172,.170,.165)*mix(.84+.32*v,1.,far)*(.86+.28*n2(vW.xz*1.1))*(.9+.2*n2(vW.xz*38.));
+      vec3 stone=mix(vec3(.178,.174,.166),vec3(.196,.172,.150),.6*n2(vW.xz*.31+3.))*mix(.84+.32*v,1.,far)*(1.+.5*step(.955,h2(floor(vW.xz*190.)))*(1.-smoothstep(.002,.008,fwidth(vW.x))))*(.86+.28*n2(vW.xz*1.1))*(.9+.2*n2(vW.xz*38.));
       diffuseColor.rgb=mix(mix(stone,vec3(.060,.059,.056),joint*.62),vec3(.140,.138,.133)*(.88+.24*n2(vW.xz*1.1)),far);
       } else if(tipo<1.5){
       // Medallón fundido: la luz rasante sale de comparar el relieve en dos puntos vecinos.
       vec2 q=mod(t,2.)-1., b=min(fract(t),1.-fract(t)); float o=.016+w*.6;
       float luz=(medallon(q)-medallon(q+vec2(o,o*.55)))*1.15, hueco=1.-medallon(q);
-      float corte=1.-smoothstep(.008,.026+w,min(b.x,b.y)), pinta=step(.985,h2(floor(vW.xz*210.)))*(1.-smoothstep(.002,.008,fwidth(vW.x)));
-      vec3 base=vec3(.152,.149,.144)*(.86+.26*n2(vW.xz*1.3))*(.92+.16*n2(vW.xz*44.))*mix(.93+.14*h2(floor(t)+floor(vW.xz*.4)),1.,far);
-      base*=mix(1.+clamp(luz*.55,-.38,.42)-.16*hueco*hueco,.90,far); base+=pinta*.16;
+      float corte=1.-smoothstep(.008,.026+w,min(b.x,b.y)), pinta=step(.94,h2(floor(vW.xz*210.)))*(1.-smoothstep(.002,.008,fwidth(vW.x)));
+      vec3 base=vec3(.196,.158,.150)*(.86+.26*n2(vW.xz*1.3))*(.92+.16*n2(vW.xz*44.))*mix(.93+.14*h2(floor(t)+floor(vW.xz*.4)),1.,far);
+      base*=mix(1.+clamp(luz*.55,-.38,.42)-.16*hueco*hueco,.90,far); base+=pinta*.20;
       diffuseColor.rgb=mix(base,vec3(.055,.053,.050),corte*.55*(1.-far*.7));
       } else {
-      vec2 b=min(fract(t),1.-fract(t))*vec2(.12,.27); float junta=1.-smoothstep(.003,.010+w*.1,min(b.x,b.y));
-      diffuseColor.rgb=vec3(.56,.465,.375)*mix(.84+.28*h2(floor(t)+floor(vColor.rg*9.)+floor(vW.xz*6.)),.97,far)*(.9+.16*n2(vW.xz*9.))*(1.-.34*junta*(1.-far*.6));
+      vec2 b=min(fract(t),1.-fract(t))*vec2(.072,.27); float junta=1.-smoothstep(.002,.007+w*.1,min(b.x,b.y));
+      diffuseColor.rgb=vec3(.64,.40,.230)*mix(.84+.28*h2(floor(t)+floor(vColor.rg*9.)+floor(vW.xz*6.)),.97,far)*(.9+.16*n2(vW.xz*9.))*(1.-.60*junta*(1.-far*.6));
       }`)
   }
 }
@@ -624,7 +683,7 @@ function leaves(mat: THREE.MeshStandardMaterial) {
       diffuseColor.rgb*=mix(1.,.80+.40*n2(vec2(vW.x+vW.y*.7,vW.z-vW.y*.9)*5.),cerca*(1.-corteza));
       if(corteza>0.){ float gira=n2(vec2(vW.y*.9,vW.x+vW.z))*.5, veta=n2(vec2((vW.x-vW.z)*17.+gira*6.,vW.y*2.3))*.6+n2(vec2((vW.x+vW.z)*31.,vW.y*5.1))*.4, liquen=smoothstep(.56,.80,n2(vec2((vW.x+vW.z)*7.3,vW.y*5.1))*.62+n2(vec2((vW.x-vW.z)*19.,vW.y*15.))*.38);
         vec3 palo=diffuseColor.rgb*mix(1.,.42+1.15*veta,cerca); palo=mix(palo,vec3(.23,.24,.19),liquen*.32*cerca); diffuseColor.rgb=mix(diffuseColor.rgb,palo,corteza); }`)
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*mix(vec3(.62,.60,.40),vec3(.22),corteza);') }
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=diffuseColor.rgb*mix(vec3(.40,.40,.30),vec3(.22),corteza);') }
 }
 
 /** Mismo color y coordenadas en el parque y en el talud que llega al sendero. */
