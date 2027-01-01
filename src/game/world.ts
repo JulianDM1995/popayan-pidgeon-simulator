@@ -12,7 +12,7 @@ export type Collider = { bvh: MeshBVH; box: THREE.Box3; tag?: string }
 /** `mejorado`: calles, plaza y edificios remodelados. `escaneo`: la fotogrametría original, tal cual. */
 export type Version = 'mejorado' | 'escaneo'
 type Layer = { group: THREE.Group; bounds: THREE.Box3; colliders: Collider[]; detail?: CityDetail }
-const FILES: Record<Version, string> = { mejorado: 'popayan.glb?v=45', escaneo: 'escaneo.glb' }, WEIGHT: Record<Version, number> = { mejorado: 52296528, escaneo: 3_703_464 }
+const FILES: Record<Version, string> = { mejorado: 'popayan.glb?v=46', escaneo: 'escaneo.glb' }, WEIGHT: Record<Version, number> = { mejorado: 52922152, escaneo: 3_703_464 }
 
 const _box = new THREE.Box3(), _p = new THREE.Vector3(), _d = new THREE.Vector3(), _ray = new THREE.Ray(), _v = new THREE.Vector3()
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0))
@@ -45,12 +45,20 @@ export class World {
     return this.layers[this.version]?.detail?.update(center, this.distanceDetail, samples) ?? Infinity
   }
 
+  /** De día el escaneo no da sombra. Con el sol bajo hace falta: si no, la luz entra por detrás de las casas. */
+  private scanCasts = false
+  castScan(on: boolean, force = false) {
+    if (on === this.scanCasts && !force) return
+    this.scanCasts = on
+    this.group.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh && (m.material as THREE.Material).name === 'Escaneo') m.castShadow = on })
+  }
+
   /** Muestra una versión del mapa. La primera vez la descarga; después el cambio es inmediato. */
   async show(version: Version, renderer: THREE.WebGLRenderer, big: boolean, progress: (f: number, msg: string) => void) {
     const layer = this.layers[version] ?? await this.load(version, renderer, big, progress)
     if (this.disposed) return
     this.layers[version] = layer
-    this.group.clear(); this.group.add(layer.group); this.bounds.copy(layer.bounds); this.colliders = layer.colliders; this.version = version
+    this.group.clear(); this.group.add(layer.group); this.castScan(this.scanCasts, true); this.bounds.copy(layer.bounds); this.colliders = layer.colliders; this.version = version
   }
 
   private async load(version: Version, renderer: THREE.WebGLRenderer, big: boolean, progress: (f: number, msg: string) => void): Promise<Layer> {
@@ -67,7 +75,7 @@ export class World {
     ])
     tex.colorSpace = THREE.SRGBColorSpace; tex.flipY = false
     tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy())
-    const city = new THREE.MeshLambertMaterial({ map: tex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.22 })
+    const city = new THREE.MeshLambertMaterial({ name: 'Escaneo', map: tex, side: THREE.DoubleSide, emissive: 0xffffff, emissiveMap: tex, emissiveIntensity: 0.22 })
     if (version === 'mejorado') {
       roofs(city)
       const detail = layer.detail = new CityDetail()
@@ -221,7 +229,9 @@ function weather(mat: THREE.MeshStandardMaterial) {
         diffuseColor.rgb=mix(diffuseColor.rgb,pa,piel*media*.85); diffuseColor.rgb*=1.-.08*orilla*media;
         float llana=n3(vW*vec3(5.,3.2,5.)), o=n3(vW*vec3(5.,3.2,5.)+vec3(0.,.22,0.)); diffuseColor.rgb*=1.+clamp((llana-o)*.30,-.07,.07)*cerca*pared;
         diffuseColor.rgb*=1.-.10*(n3(vW*47.)-.35)*cerca*pared; }` : ''
-  mat.customProgramCacheKey = () => 'cal' + foot + !!plaster
+  // Las casas del centro. Va en la clave: si no, dos cales comparten programa y gana la que compile primero.
+  const bright = /Cal blanca casco/.test(mat.name)
+  mat.customProgramCacheKey = () => 'cal' + foot + !!plaster + bright
   mat.onBeforeCompile = (s) => {
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;')
     s.fragmentShader = s.fragmentShader.replace('#include <common>', `#include <common>
@@ -235,7 +245,7 @@ function weather(mat: THREE.MeshStandardMaterial) {
       diffuseColor.rgb*=mix(1.,${/Cal/.test(mat.name) ? '.95' : '.86'},smoothstep(.35,.8,big))*mix(1.,${/Cal/.test(mat.name) ? '.95' : '.87'},smoothstep(.55,.9,run))*(.96+.07*fine);
       diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.72,.65,.56),foot*${/Cal/.test(mat.name) ? '.34' : '.7'});${plaster}`)
     // La cal blanca a la sombra sigue viéndose blanca: devuelve la luz de la calle y del cielo.
-    if (/Cal blanca|Cal$/.test(mat.name)) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n      totalEmissiveRadiance+=diffuseColor.rgb*vec3(.20,.195,.185)*smoothstep(.25,.6,diffuseColor.g);')
+    if (bright) s.fragmentShader = s.fragmentShader.replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n      totalEmissiveRadiance+=diffuseColor.rgb*vec3(.20,.195,.185)*smoothstep(.25,.6,diffuseColor.g);')
   }
 }
 
@@ -243,14 +253,13 @@ const NOISE = `
       varying vec3 vW;
       float h2(vec2 p){vec3 q=fract(vec3(p.xyx)*.1031);q+=dot(q,q.yzx+33.33);return fract((q.x+q.y)*q.z);}
       float n2(vec2 x){vec2 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1)),f.x),f.y);}`
-/** Calzada peatonal del Parque Caldas: adoquín gris de fachada a fachada, trabado, con su canal de desagüe. Deja en `slab` el color y cuánto cubre. */
+/** Calzada peatonal del Parque Caldas: adoquín gris de fachada a fachada, trabado. Deja en `slab` el color y cuánto cubre. */
 const SLABS = (cover: string) => `
         vec2 pq=mat2(.9455,.3256,-.3256,.9455)*vec2(vW.x,-vW.z), pc=abs(pq-vec2(43.8,60.8)); float pz=(${cover})*step(pc.x,57.)*step(pc.y,58.5);
         if(pz>0.){
           vec2 sz=vec2(.50,.20), s=pq/sz; s.x+=.5*mod(floor(s.y),2.); vec2 e=min(fract(s),1.-fract(s))*sz; float fw=max(fwidth(pq.x),fwidth(pq.y)), lejos=smoothstep(.05,.22,fw);
           float junta=mix(1.-smoothstep((.002+fw*.3),.007+fw,min(e.x,e.y)),.10,lejos), tono=mix(.86+.24*h2(floor(s)),.98,lejos)*(.86+.2*n2(pq*.22)+.08*n2(pq*1.3))*(.95+.09*n2(pq*31.)*(1.-lejos));
-          vec2 ln=min(abs(pq-vec2(-5.6,11.)),abs(pq-vec2(91.6,109.6))); float canal=(1.-smoothstep(.05,.05+fw,min(ln.x,ln.y)))*step(-5.7,pq.x)*step(pq.x,91.7)*step(10.9,pq.y)*step(pq.y,109.7);
-          slab=vec4(vec3(.222,.224,.224)*tono*(1.-.40*junta)*(1.-.45*canal),pz*.96); diffuseColor.rgb=mix(diffuseColor.rgb,slab.rgb,slab.a);
+          slab=vec4(vec3(.222,.224,.224)*tono*(1.-.40*junta),pz*.96); diffuseColor.rgb=mix(diffuseColor.rgb,slab.rgb,slab.a);
         }`
 const vertexWorld = (v: string) => v.replace('#include <common>', '#include <common>\nvarying vec3 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW=(modelMatrix*vec4(position,1.)).xyz;')
 

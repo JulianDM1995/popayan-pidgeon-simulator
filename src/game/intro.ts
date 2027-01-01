@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import type { Bird } from './bird'
 import { plaza } from './config'
+import { Film } from './film'
 import type { Pigeon } from './pigeon'
 
 /** Lo que la portada le cambia a la escena del juego, y devuelve al salir. */
@@ -14,26 +15,15 @@ const _p = new THREE.Vector3(), _r = new THREE.Vector3(), _u = new THREE.Vector3
 export class Intro {
   on = false
   private cam = new THREE.PerspectiveCamera(40, 1, 0.3, 3200)
-  private t = 0; private scale = 1; private slow = 0; private w = 0; private h = 0
+  private t = 0; private scale = 1; private slow = 0
   private still = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   private group = new THREE.Group(); private time = { value: 0 }; private eye = { value: new THREE.Vector3() }
-  private full: THREE.WebGLRenderTarget; private a: THREE.WebGLRenderTarget; private b: THREE.WebGLRenderTarget; private c: THREE.WebGLRenderTarget; private d: THREE.WebGLRenderTarget
-  private quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2)); private flat = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); private stage = new THREE.Scene()
-  private bright: THREE.ShaderMaterial; private blur: THREE.ShaderMaterial; private rays: THREE.ShaderMaterial; private last: THREE.ShaderMaterial
+  private film: Film
   private saved = { fog: null as THREE.FogExp2 | null, sun: new THREE.Color(), power: 0, hemi: 0, up: new THREE.Color(), down: new THREE.Color(), size: 0, side: 0, far: 0, bias: 0 }
   private bird = { mode: 'vuelo', vel: new THREE.Vector3(), speed: 12, fast: false, effort: 0.2, pitch: 0, yaw: 0, roll: 0, groundNormal: new THREE.Vector3(0, 1, 0) }
 
   constructor(private s: Stage, private touch: boolean) {
-    const rt = (samples = 0) => new THREE.WebGLRenderTarget(1, 1, { type: THREE.HalfFloatType, samples, depthBuffer: samples > 0 })
-    this.full = rt(touch ? 2 : 4); this.a = rt(); this.b = rt(); this.c = rt(); this.d = rt()
-    const pass = (fragmentShader: string, uniforms: Record<string, THREE.IUniform>, toneMapped = false) => new THREE.ShaderMaterial({ depthTest: false, depthWrite: false, toneMapped, uniforms, vertexShader: 'varying vec2 u;void main(){u=uv;gl_Position=vec4(position.xy,0.,1.);}', fragmentShader })
-    const sun = { value: new THREE.Vector3() }
-    this.bright = pass(BRIGHT, { map: { value: null }, sun, wide: { value: 1 } })
-    this.blur = pass(BLUR, { map: { value: null }, step: { value: new THREE.Vector2() } })
-    this.rays = pass(RAYS, { map: { value: null }, sun, reach: { value: 1 } })
-    this.last = pass(LAST, { map: { value: null }, bloom: { value: null }, beams: { value: null }, sun, t: this.time }, true)
-    this.quad.frustumCulled = false; this.stage.add(this.quad)
-
+    this.film = new Film(s.renderer, touch, { bloom: 0.55, beams: 0.62, vignette: 0.72, lens: 0.007, grain: 0.028, cool: [0.8, 0.94, 1.16], warm: [1.06, 1, 0.93] })
     const sky = new THREE.Mesh(new THREE.SphereGeometry(2600, 48, 28), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, fog: false, blending: THREE.NoBlending, uniforms: { t: this.time, sun: { value: SUN } }, vertexShader: 'varying vec3 d;void main(){d=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}', fragmentShader: DAWN }))
     sky.renderOrder = -1; sky.frustumCulled = false; sky.onBeforeRender = (_r, _s, cam) => { sky.position.copy(cam.position); sky.updateMatrixWorld(); sky.modelViewMatrix.multiplyMatrices(cam.matrixWorldInverse, sky.matrixWorld) }
     const g = new THREE.BufferGeometry(), at = new Float32Array(DUST * 3).map(() => Math.random() * BOX); g.setAttribute('position', new THREE.BufferAttribute(at, 3))
@@ -62,8 +52,7 @@ export class Intro {
     const { renderer, scene, sun, hemi, sky, pigeon } = this.s, v = this.saved
     this.on = false; scene.fog = v.fog; sun.color.copy(v.sun); sun.intensity = v.power; hemi.intensity = v.hemi; hemi.color.copy(v.up); hemi.groundColor.copy(v.down)
     this.shade(v.size, v.side, v.far, v.bias); renderer.shadowMap.autoUpdate = true; sky.visible = true; pigeon.root.visible = true; scene.remove(this.group)
-    for (const t of [this.full, this.a, this.b, this.c, this.d]) t.dispose()
-    this.w = 0
+    this.film.free()
   }
   private shade(size: number, side: number, far: number, bias: number) {
     const { shadow } = this.s.sun, c = shadow.camera
@@ -72,10 +61,9 @@ export class Intro {
   }
 
   private fit() {
-    const { renderer } = this.s, s = renderer.getSize(new THREE.Vector2()), k = Math.min(renderer.getPixelRatio(), this.touch ? 1.25 : 1.5) * this.scale, w = Math.max(2, Math.round(s.x * k)), h = Math.max(2, Math.round(s.y * k))
-    if (w === this.w && h === this.h) return
-    this.w = w; this.h = h; this.full.setSize(w, h); for (const t of [this.a, this.b, this.c, this.d]) t.setSize(Math.ceil(w / 4), Math.ceil(h / 4))
-    this.cam.aspect = s.x / s.y; this.cam.fov = this.cam.aspect < 1 ? 58 : 40; this.cam.updateProjectionMatrix(); this.dust.material.uniforms.px.value = h / 900
+    if (!this.film.fit(this.scale)) return
+    const { w, h } = this.film
+    this.cam.aspect = w / h; this.cam.fov = this.cam.aspect < 1 ? 58 : 40; this.cam.updateProjectionMatrix(); this.dust.material.uniforms.px.value = h / 900
   }
 
   render(dt: number) {
@@ -94,28 +82,12 @@ export class Intro {
     _p.copy(cam.position).addScaledVector(_f, tall ? 3.6 : 2.7).addScaledVector(_r, (tall ? 0.28 : 1.0) + 0.16 * Math.sin(t * 0.23)).addScaledVector(_u, (tall ? -0.2 : -0.08) + 0.1 * Math.sin(t * 0.37))
     const lit = !renderer.shadowMap.needsUpdate; pigeon.root.visible = lit; pigeon.update(dt, bird as unknown as Bird, _p)
 
-    // El sol en la pantalla; z dice cuánto se está mirando hacia él.
-    const face = Math.max(0, _f.dot(SUN)), at = this.bright.uniforms.sun.value as THREE.Vector3; _p.copy(cam.position).addScaledVector(SUN, 1000).project(cam); at.set(_p.x * 0.5 + 0.5, _p.y * 0.5 + 0.5, THREE.MathUtils.smoothstep(face, 0.45, 0.9))
-    this.last.uniforms.beams.value = this.d.texture; this.last.uniforms.bloom.value = this.b.texture; this.last.uniforms.map.value = this.full.texture
-
-    renderer.setRenderTarget(this.full); renderer.render(scene, cam)
-    this.pass(this.bright, this.full, this.a)
-    for (const k of [1, 2.6]) { this.along(k, 0); this.pass(this.blur, this.a, this.b); this.along(0, k); this.pass(this.blur, this.b, this.a) }
-    this.along(0.5, 0.5); this.pass(this.blur, this.a, this.b)
-    this.bright.uniforms.wide.value = 0; this.pass(this.bright, this.full, this.c); this.bright.uniforms.wide.value = 1
-    this.rays.uniforms.reach.value = 0.72; this.pass(this.rays, this.c, this.a); this.rays.uniforms.reach.value = 0.12; this.pass(this.rays, this.a, this.d)
-    this.pass(this.last, null, null)
-  }
-  private along(x: number, y: number) { (this.blur.uniforms.step.value as THREE.Vector2).set(x / this.a.width, y / this.a.height) }
-  private pass(m: THREE.ShaderMaterial, from: THREE.WebGLRenderTarget | null, to: THREE.WebGLRenderTarget | null) {
-    if (from) m.uniforms.map.value = from.texture
-    this.quad.material = m; this.s.renderer.setRenderTarget(to); this.s.renderer.render(this.stage, this.flat)
+    this.film.render(scene, cam, SUN, t)
   }
 
   dispose() {
     this.stop(); this.group.traverse((o) => { const m = o as THREE.Mesh; if (m.geometry) { m.geometry.dispose(); (m.material as THREE.Material).dispose() } })
-    for (const m of [this.bright, this.blur, this.rays, this.last]) m.dispose()
-    this.quad.geometry.dispose()
+    this.film.dispose()
   }
 }
 
@@ -142,21 +114,3 @@ vec3 c=mid+vec3(cos(q)*r,(who.y-.5)*13.+sin(t*.4+who.z*20.)*1.6+g*7.,sin(q)*r*.8
 float f=sin(t*(9.+who.z*3.)+who.x*80.)*smoothstep(-.35,.45,sin(t*.7+who.y*31.));
 vec3 p=vec3(position.x,position.y*(f*.42+.1),position.z);vec2 z=vec2(cos(b),sin(b));
 gl_Position=projectionMatrix*viewMatrix*vec4(c+vec3(z.x*p.z-z.y*p.x,p.y,z.y*p.z+z.x*p.x),1.);}`
-/** wide: lo muy claro, para el resplandor; si no, solo el cielo junto al sol, para los rayos. */
-const BRIGHT = `varying vec2 u;uniform sampler2D map;uniform vec3 sun;uniform float wide;
-void main(){vec4 c=texture2D(map,u);vec3 k=min(c.rgb,vec3(6.));float l=max(k.r,max(k.g,k.b));
-if(wide>.5)gl_FragColor=vec4(k*smoothstep(.62,1.5,l),1.);
-else gl_FragColor=vec4(vec3(1.-clamp(c.a,0.,1.))*smoothstep(.16,1.1,l)*sun.z,1.);}`
-const BLUR = `varying vec2 u;uniform sampler2D map;uniform vec2 step;
-void main(){vec3 c=texture2D(map,u).rgb*.2;for(int i=1;i<5;i++){float f=float(i)*1.4;c+=(texture2D(map,u+step*f).rgb+texture2D(map,u-step*f).rgb)*(.17-float(i)*.028);}gl_FragColor=vec4(c,1.);}`
-const RAYS = `varying vec2 u;uniform sampler2D map;uniform vec3 sun;uniform float reach;
-void main(){vec2 s=(sun.xy-u)*reach/14.;vec2 p=u;float c=0.,w=1.,n=0.;for(int i=0;i<14;i++){c+=texture2D(map,clamp(p,.002,.998)).r*w;n+=w;w*=.94;p+=s;}gl_FragColor=vec4(vec3(c/n),1.);}`
-const LAST = `varying vec2 u;uniform sampler2D map;uniform sampler2D bloom;uniform sampler2D beams;uniform vec3 sun;uniform float t;
-void main(){vec2 o=u-.5;vec2 e=o*dot(o,o)*.007;vec3 c=vec3(texture2D(map,u+e).r,texture2D(map,u).g,texture2D(map,u-e).b);
-float b=texture2D(beams,u).r;c+=texture2D(bloom,u).rgb*.55+vec3(1.,.66,.36)*b*.62*exp(-length(sun.xy-u)*1.1);
-float l=dot(c,vec3(.25,.6,.15));c=mix(vec3(l),c,1.08);c*=mix(vec3(.80,.94,1.16),vec3(1.06,1.,.93),smoothstep(.03,.65,l));
-c*=1.-smoothstep(.25,.95,length(o*vec2(1.05,1.15)))*.72;
-gl_FragColor=vec4(c*1.25,1.);
-#include <tonemapping_fragment>
-#include <colorspace_fragment>
-gl_FragColor.rgb+=(fract(sin(dot(gl_FragCoord.xy+fract(t)*61.,vec2(12.9898,78.233)))*43758.5453)-.5)*.028;}`

@@ -83,6 +83,7 @@ export function SettingsView({ prefs, set, go }: { prefs: Prefs; set: (p: Partia
         <div>
           {canFill() ? <Switch title="Pantalla completa" on={prefs.fill} set={(fill) => set({ fill })} />
             : !installed() && <p className={css.tip}><b>Pantalla completa</b>En iPhone: toca Compartir, luego «Agregar a inicio», y abre el juego desde ese ícono.</p>}
+          <Switch title="Atardecer" on={prefs.dusk} set={(dusk) => set({ dusk })} help="Vuela con el sol bajo y las sombras largas. Le exige más al teléfono." />
           <Switch title="Ayudas de vuelo" on={!prefs.learned} set={(on) => set({ learned: !on })} help="Los avisos que enseñan qué tecla usar." />
           <Switch title="Velocidad y altura" on={prefs.meters} set={(meters) => set({ meters })} />
           <Switch title="Dejar mi rastro" on={prefs.share} set={(share) => set({ share })} help="Tu ruta se suma a los vuelos de todos, sin tu nombre ni nada que diga quién eres." />

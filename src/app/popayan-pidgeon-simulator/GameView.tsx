@@ -69,6 +69,7 @@ export default function GameView() {
   useEffect(() => {
     savePrefs(prefs); const g = game.current; if (!g) return
     g.trail.on = prefs.share; if (!prefs.share) g.trail.forget()
+    g.light = prefs.dusk ? 'tarde' : 'dia'
     g.labels = prefs.labels; g.sound.setVolume(prefs.volume / 100); g.sound.setMusic(prefs.music / 100); g.input.invert = prefs.invert; g.input.gain = 4 ** (prefs.sens / 50 - 1)
     g.redrawMinimap()
   }, [prefs])

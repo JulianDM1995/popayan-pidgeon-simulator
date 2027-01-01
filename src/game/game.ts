@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { Bird } from './bird'
 import { BIRD, CAMERA, plaza } from './config'
+import { Dusk, WEST, type Light } from './dusk'
 import { Follow } from './follow'
 import { Input, type Intent } from './input'
 import { LANDMARKS, Landmarks, type CustomPin, type Labels, type NavDest, type View } from './landmarks'
@@ -39,9 +40,11 @@ export class Game {
   covered = false
   /** Se está en la portada: la ciudad gira detrás del título. */
   menu = false
+  /** La luz de la ciudad mientras se vuela. */
+  light: Light = 'dia'
   private below: Hit = { point: new THREE.Vector3(), normal: new THREE.Vector3(), distance: 0 }
   private sun = new THREE.DirectionalLight(0xfff0d8, 2.5); private sunDir = new THREE.Vector3(...plaza(-0.5, 0.75, 0.85)).normalize()
-  private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>; private hemi = new THREE.HemisphereLight(0xdcecff, 0x9c8f7c, 1.75); private intro: Intro; private marker: THREE.Group; private aim: Aim; private ray = new THREE.Vector3(); private at = new THREE.Vector3(); private near = new THREE.Vector3(); private acc = 0; private last = 0; private raf = 0; private hudAt = 0; private slowFrames = 0; private ro: ResizeObserver; private dead = false
+  private sky: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial>; private hemi = new THREE.HemisphereLight(0xdcecff, 0x9c8f7c, 1.75); private intro: Intro; private dusk: Dusk; private marker: THREE.Group; private aim: Aim; private ray = new THREE.Vector3(); private at = new THREE.Vector3(); private near = new THREE.Vector3(); private acc = 0; private last = 0; private raf = 0; private hudAt = 0; private slowFrames = 0; private ro: ResizeObserver; private dead = false
 
   constructor(private canvas: HTMLCanvasElement, private onHud: (h: Hud) => void, readonly touch: boolean) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' })
@@ -67,6 +70,7 @@ export class Game {
     const valley = new THREE.Mesh(new THREE.CircleGeometry(3000, 48).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ color: 0x6f7f56, depthWrite: false })); valley.renderOrder = -0.5; valley.position.set(340, -24, -70); this.scene.add(valley)
     this.marker = new THREE.Group(); this.aim = new Aim(); this.scene.add(this.aim.group); const mm = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.95, depthTest: false }), edge = new THREE.MeshBasicMaterial({ color: 0x1b222c, transparent: true, opacity: 0.5, depthTest: false }), rim = new THREE.Mesh(new THREE.RingGeometry(0.155, 0.215, 48), edge); rim.renderOrder = 4; this.marker.add(rim, new THREE.Mesh(new THREE.RingGeometry(0.17, 0.2, 48), mm), new THREE.Mesh(new THREE.CircleGeometry(0.035, 20), mm)); this.marker.renderOrder = 5; this.marker.visible = false; this.scene.add(this.marker)
     this.intro = new Intro({ renderer: this.renderer, scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, pigeon: this.pigeon }, touch)
+    this.dusk = new Dusk({ renderer: this.renderer, scene: this.scene, sun: this.sun, hemi: this.hemi, sky: this.sky, pigeon: this.pigeon.root }, touch)
     this.pigeon.onFlap = (f) => this.playing && this.sound.flap(f, this.pigeon.wide)
     this.poop.onSplat = (s) => { this.sound.splat(s.far); this.onSplat?.(s, this.poop.places.size) }
     this.poop.onStatue = (vel, stain) => this.statue.topple(vel, stain); this.poop.atFeet = (p) => this.statue.atFeet(p)
@@ -150,10 +154,11 @@ export class Game {
     this.frame(dt); this.adapt(dt)
   }
 
-  /** Si el equipo no alcanza, baja la resolución antes que la fluidez. */
+  /** Si el equipo no alcanza, primero se van los efectos del atardecer y después baja la resolución. */
   private adapt(dt: number) {
     if (!this.playing || dt >= 0.1) return
     this.slowFrames = dt > 0.026 ? this.slowFrames + 1 : Math.max(0, this.slowFrames - 0.5)
+    if (this.slowFrames > 90 && this.dusk.on && this.dusk.film.rich) { this.dusk.film.rich = false; this.slowFrames = 0; return }
     const r = this.renderer.getPixelRatio(); if (this.slowFrames > 90 && r > 0.75) { this.renderer.setPixelRatio(Math.max(0.75, r * 0.8)); this.resize(); this.slowFrames = 0 }
   }
 
@@ -172,7 +177,9 @@ export class Game {
 
   /** Un cuadro completo. Público para poder avanzar el juego a mano en pruebas. */
   frame(dt: number) {
-    if (this.menu && !this.playing) { this.statue.draw(0, this.follow.cam); this.intro.render(dt); return }
+    if (this.dusk.on !== (this.light === 'tarde')) { this.intro.stop(); this.dusk.set(this.light === 'tarde') }
+    this.world.castScan(this.dusk.on && (this.playing || !this.menu))
+    if (this.menu && !this.playing) { this.statue.draw(0, this.follow.cam); this.dusk.rest(); this.intro.render(dt); return }
     this.intro.stop()
     const i = this.input.read(dt), { bird, follow } = this
     let pooped = false
@@ -216,17 +223,17 @@ export class Game {
     this.marker.visible = this.playing && bird.hasSpot && bird.mode !== 'posandose'
     if (bird.hasSpot) { const d = bird.spot.point.distanceTo(follow.cam.position); this.marker.position.copy(bird.spot.point).addScaledVector(bird.spot.normal, 0.02); this.marker.quaternion.setFromUnitVectors(Z, bird.spot.normal); this.marker.scale.setScalar(Math.max(0.6, d * 0.11)) }
     this.aim.update(live, bird.mode === 'posandose', bird.goal, follow.cam)
-    const s = 76 / this.sun.shadow.mapSize.x * 8, t = this.sun.target.position; t.set(Math.round(this.at.x / s) * s, Math.round(this.at.y / s) * s, Math.round(this.at.z / s) * s); this.sun.position.copy(t).addScaledVector(this.sunDir, 130)
+    const s = 76 / this.sun.shadow.mapSize.x * 8, t = this.sun.target.position; t.set(Math.round(this.at.x / s) * s, Math.round(this.at.y / s) * s, Math.round(this.at.z / s) * s); this.sun.position.copy(t).addScaledVector(this.dusk.on ? WEST : this.sunDir, 130)
     this.sky.position.copy(follow.cam.position); this.sky.material.uniforms.t.value += live
     this.sound.update(this.playing && bird.mode !== 'suelo' ? bird.speed : 0)
-    this.renderer.render(this.scene, follow.cam)
+    if (this.dusk.on) { this.sky.visible = false; this.dusk.render(live, this.at, follow.cam) } else this.renderer.render(this.scene, follow.cam)
     this.minimap.draw(live, this.at, follow.yaw, bird.yaw, bird.speed, bird.mode === 'posandose' ? bird.goal.point : bird.hasSpot ? bird.spot.point : null, this.labels !== 'nada', this.poop.places, this.dest, this.customPins)
     if (this.playing) this.landmarks.draw(follow.cam, this.at, this.labels, this.poop.places, this.dest, this.customPins)
     const now = performance.now(); if (this.playing && now - this.hudAt > 100) { this.hudAt = now; const height = bird.mode === 'suelo' ? 0 : this.world.raycast(bird.pos, DOWN, 500, this.below) ? Math.max(0, this.below.distance - BIRD.radius) : Math.max(0, bird.pos.y)
       this.onHud({ speed: bird.speed * 3.6, height, poops: this.poop.count, condor: this.pigeon.flight?.activity(bird), controls: this.pigeon.wide ? i : undefined }) }
   }
 
-  dispose() { this.dead = true; cancelAnimationFrame(this.raf); this.ro.disconnect(); this.input.dispose(); this.intro.dispose(); this.sound.dispose(); this.world.dispose(); this.pigeon.dispose(); this.poop.dispose(); this.statue.dispose(); this.renderer.dispose() }
+  dispose() { this.dead = true; cancelAnimationFrame(this.raf); this.ro.disconnect(); this.input.dispose(); this.intro.dispose(); this.dusk.dispose(); this.sound.dispose(); this.world.dispose(); this.pigeon.dispose(); this.poop.dispose(); this.statue.dispose(); this.renderer.dispose() }
 }
 const Z = new THREE.Vector3(0, 0, 1), DOWN = new THREE.Vector3(0, -1, 0)
 

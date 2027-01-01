@@ -1,7 +1,7 @@
 import { LANDMARKS, type Labels } from '@/game/landmarks'
 
 /** Lo que recuerda este navegador. Si no deja guardar, vale solo por esta visita. */
-export type Prefs = { meters: boolean; labels: Labels; improved: boolean; volume: number; music: number; sens: number; invert: boolean; learned: boolean; fill: boolean; share: boolean }
+export type Prefs = { meters: boolean; labels: Labels; improved: boolean; volume: number; music: number; sens: number; invert: boolean; learned: boolean; fill: boolean; share: boolean; dusk: boolean }
 export type Album = { sites: string[]; poops: number }
 export type UserPin = { id: string; name: string; x: number; z: number }
 
@@ -18,7 +18,7 @@ export function loadPrefs(): Prefs {
     // «sitios» y «mejoras» son las casillas de la primera versión.
     labels: oneOf(p.labels, ['nombres', 'puntos', 'nada'] as const, old('sitios') ? 'nada' : 'nombres'),
     improved: typeof p.improved === 'boolean' ? p.improved : !old('mejoras'),
-    volume: pct(p.volume, 80), music: pct(p.music, 50), sens: pct(p.sens, 50), invert: p.invert === true, learned: p.learned === true, fill: p.fill !== false, share: p.share !== false,
+    volume: pct(p.volume, 80), music: pct(p.music, 50), sens: pct(p.sens, 50), invert: p.invert === true, learned: p.learned === true, fill: p.fill !== false, share: p.share !== false, dusk: p.dusk === true,
   }
 }
 export const savePrefs = (p: Prefs) => write('ajustes', p)
