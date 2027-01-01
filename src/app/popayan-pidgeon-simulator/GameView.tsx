@@ -12,7 +12,7 @@ import css from './game.module.css'
 import { MapView, type Here, type MapSelection } from './MapView'
 import { AlbumView, Bar, ControlsView, CreditsView, MoreView, SettingsView, type View } from './Menu'
 import { Pigeon, Title } from './parts'
-import { loadAlbum, loadPins, loadPrefs, saveAlbum, savePins, savePrefs, type Prefs } from './store'
+import { loadAlbum, loadPins, loadPrefs, nextPinName, saveAlbum, savePins, savePrefs, type Prefs } from './store'
 
 const NEXT: Record<Labels, Labels> = { nombres: 'puntos', puntos: 'nada', nada: 'nombres' }
 
@@ -113,7 +113,7 @@ export default function GameView() {
   }, [capture, started, prefs.learned, prefs.fill, touch, condorLink, view])
   const addPin = useCallback((x: number, z: number) => {
     const id = `u${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`
-    setPins((v) => [...v, { id, name: `Pin ${v.length + 1}`, x, z }]); setSelected({ kind: 'pin', id })
+    setPins((v) => [...v, { id, name: nextPinName(v), x, z }]); setSelected({ kind: 'pin', id })
   }, [])
   const renamePin = useCallback((id: string, name: string) => setPins((v) => v.map((p) => (p.id === id ? { ...p, name } : p))), [])
   const removePin = useCallback((id: string) => {

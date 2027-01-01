@@ -4,6 +4,8 @@ import { LANDMARKS, type Labels } from '@/game/landmarks'
 export type Prefs = { meters: boolean; labels: Labels; improved: boolean; volume: number; music: number; sens: number; invert: boolean; learned: boolean; fill: boolean; share: boolean }
 export type Album = { sites: string[]; poops: number }
 export type UserPin = { id: string; name: string; x: number; z: number }
+/** Cuántos pines propios se guardan. */
+export const MAX_PINS = 40
 
 const read = (k: string): unknown => { try { return JSON.parse(localStorage.getItem(`popayan:${k}`) ?? 'null') } catch { return null } }
 const old = (k: string) => { try { return localStorage.getItem(`popayan:${k}`) === 'no' } catch { return false } }
@@ -33,7 +35,12 @@ export function loadPins(): UserPin[] {
   const p = (read('pines') ?? {}) as { custom?: unknown }
   return (Array.isArray(p.custom) ? p.custom : [])
     .filter((c): c is UserPin => !!c && typeof c.id === 'string' && typeof c.name === 'string' && typeof c.x === 'number' && typeof c.z === 'number')
-    .slice(0, 40)
+    .slice(0, MAX_PINS)
     .map((c) => ({ id: c.id, name: c.name.slice(0, 36) || 'Pin', x: Math.round(c.x * 10) / 10, z: Math.round(c.z * 10) / 10 }))
+}
+/** El primer «Pin N» que nadie esté usando. */
+export function nextPinName(pins: UserPin[]) {
+  let n = 1; while (pins.some((p) => p.name === `Pin ${n}`)) n++
+  return `Pin ${n}`
 }
 export const savePins = (custom: UserPin[]) => write('pines', { custom })

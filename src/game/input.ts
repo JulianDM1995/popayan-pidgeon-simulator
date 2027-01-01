@@ -90,7 +90,8 @@ export class Input {
     const p = (c: string) => this.pressed.has(c)
     let x = +k('KeyD', 'ArrowRight') - +k('KeyA', 'ArrowLeft') + this.touch.x
     let y = +k('KeyW', 'ArrowUp') - +k('KeyS', 'ArrowDown') + this.touch.y
-    let up = +k('Space') - +k('KeyC', 'ControlLeft') + this.touch.up
+    // Control no baja: junto con la W de avanzar, el navegador cierra la pestaña.
+    let up = +k('Space') - +k('KeyC') + this.touch.up
     let fast = k('ShiftLeft', 'ShiftRight', 'Sprint') || this.touch.fast
     if (k('Sprint')) y = 1
     const perch = p('KeyE'), coo = p('KeyQ'), poop = p('KeyF'), reset = p('KeyR')

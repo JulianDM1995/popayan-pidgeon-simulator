@@ -7,7 +7,7 @@ import { LANDMARKS, type NavDest } from '@/game/landmarks'
 import { drawStreetMap } from '@/game/streetMap'
 import css from './game.module.css'
 import { photo, Splat, TOTAL } from './parts'
-import type { UserPin } from './store'
+import { MAX_PINS, type UserPin } from './store'
 
 export type Here = { x: number; z: number; yaw: number }
 export type MapSelection = { kind: 'site'; index: number } | { kind: 'pin'; id: string } | null
@@ -154,7 +154,7 @@ export function MapView({ title, here, done, dest, setDest, selected, select, fa
   const site = selected?.kind === 'site' ? LANDMARKS[selected.index] : null, pin = selected?.kind === 'pin' ? pins.find((p) => p.id === selected.id) : null, spot = site ?? pin
   const mark = marks.find((m) => m.chosen), high = site ? 288 : 176
   const card = mark && !narrow(size.w) ? { left: mark.x + 344 > size.w ? mark.x - 338 : mark.x + 28, top: Math.max(12, Math.min(size.h - high - 12, mark.y - 20)) } : undefined
-  const me = toScreen(here.x, here.z), goal = at(dest), end = goal && (marks.find((m) => m.goal) ?? toScreen(goal.x, goal.z)), pt = draft && toScreen(draft.x, draft.z)
+  const me = toScreen(here.x, here.z), goal = at(dest), end = goal && (marks.find((m) => m.goal) ?? toScreen(goal.x, goal.z)), pt = draft && toScreen(draft.x, draft.z), full = pins.length >= MAX_PINS
 
   return (
     <main ref={area} className={css.city} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up}>
@@ -169,7 +169,7 @@ export function MapView({ title, here, done, dest, setDest, selected, select, fa
       <header><h1>{title}</h1><p><Splat />{done.length} de {TOTAL} sitios</p></header>
       {flights && <button className={css.others} aria-pressed={!!others?.on} aria-label="Vuelos de todos" onClick={showOthers}><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 17c4 0 4-9 9-9 4 0 4 5 9 4" /></svg><span>Vuelos de todos</span></button>}
       {(failed || others?.on) && <p className={css.flights} role="status">{failed ? 'No cargaron. Toca otra vez.' : others!.paths.length ? `${others!.km.toLocaleString('es-CO', { maximumFractionDigits: others!.km < 100 ? 1 : 0 })} km volados` : 'Todavía no hay vuelos'}</p>}
-      {pt && !selected && <button className={css.draft} style={{ left: Math.max(84, Math.min(size.w - 84, pt.x)), top: Math.max(60, pt.y) }} onClick={() => { addPin(draft.x, draft.z); setDraft(null) }}><Pin />Poner pin</button>}
+      {pt && !selected && <button className={css.draft} disabled={full} style={{ left: Math.max(84, Math.min(size.w - 84, pt.x)), top: Math.max(60, pt.y) }} onClick={() => { addPin(draft.x, draft.z); setDraft(null) }}><Pin />{full ? `Máximo ${MAX_PINS} pines` : 'Poner pin'}</button>}
       {spot && selected && (
         <section className={css.card} style={card}>
           {site && selected.kind === 'site' && <img src={photo(selected.index)} alt="" />}
