@@ -12,7 +12,7 @@ export type Collider = { bvh: MeshBVH; box: THREE.Box3; tag?: string }
 /** `mejorado`: calles, plaza y edificios remodelados. `escaneo`: la fotogrametría original, tal cual. */
 export type Version = 'mejorado' | 'escaneo'
 type Layer = { group: THREE.Group; bounds: THREE.Box3; colliders: Collider[]; detail?: CityDetail }
-const FILES: Record<Version, string> = { mejorado: 'popayan.glb?v=44', escaneo: 'escaneo.glb' }, WEIGHT: Record<Version, number> = { mejorado: 52210960, escaneo: 3_703_464 }
+const FILES: Record<Version, string> = { mejorado: 'popayan.glb?v=45', escaneo: 'escaneo.glb' }, WEIGHT: Record<Version, number> = { mejorado: 52296528, escaneo: 3_703_464 }
 
 const _box = new THREE.Box3(), _p = new THREE.Vector3(), _d = new THREE.Vector3(), _ray = new THREE.Ray(), _v = new THREE.Vector3()
 const nextFrame = () => new Promise<void>((r) => setTimeout(r, 0))
